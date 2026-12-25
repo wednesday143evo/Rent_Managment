@@ -1,0 +1,1521 @@
+{% extends "base.html" %}
+
+{% block title %}Landlord Dashboard — RentFlow India{% endblock %}
+
+{% block body %}
+<div class="min-h-screen flex flex-col bg-slate-50">
+  <!-- Top Sticky Navigation Bar -->
+  <header class="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="flex flex-wrap items-center justify-between gap-3 py-3.5">
+        <!-- Brand & Role -->
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-md shadow-indigo-600/20">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+            </svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="text-lg font-extrabold tracking-tight text-slate-900">RentFlow <span class="text-indigo-600">India</span></span>
+              <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                Landlord Admin
+              </span>
+            </div>
+            <p class="text-xs text-slate-500">Welcome back, {{ user.full_name }}</p>
+          </div>
+        </div>
+
+        <!-- Quick Anchor Navigation -->
+        <nav class="hidden md:flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-sm font-semibold">
+          <a href="#tenants-section" class="px-3 py-1.5 rounded-lg text-slate-700 hover:bg-white hover:text-indigo-600 hover:shadow-sm transition">
+            Tenants &amp; Rent
+          </a>
+          <a href="#electricity-section" class="px-3 py-1.5 rounded-lg text-slate-700 hover:bg-white hover:text-indigo-600 hover:shadow-sm transition">
+            Electricity Calc
+          </a>
+          <a href="#complaints-section" class="px-3 py-1.5 rounded-lg text-slate-700 hover:bg-white hover:text-indigo-600 hover:shadow-sm transition flex items-center gap-1.5">
+            Complaints
+            <span id="nav-open-complaints-badge" class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-xs font-bold {% if summary.open_complaints > 0 %}bg-rose-600 text-white{% else %}bg-slate-200 text-slate-600{% endif %}">
+              {{ summary.open_complaints }}
+            </span>
+          </a>
+        </nav>
+
+        <!-- Controls: Billing Month, Add Tenant, Logout -->
+        <div class="flex items-center gap-2.5">
+          <div class="relative">
+            <select
+              id="month-selector"
+              onchange="window.location.href='/landlord?month=' + encodeURIComponent(this.value)"
+              aria-label="Billing Month"
+              class="rounded-xl border border-slate-300 bg-white pl-3 pr-8 py-2 text-sm font-semibold text-slate-700 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none cursor-pointer"
+            >
+              {% for opt in month_options %}
+              <option value="{{ opt.value }}" {% if opt.value == selected_month %}selected{% endif %}>{{ opt.label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <button
+            type="button"
+            onclick="openTenantModal('add')"
+            class="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-2 text-sm font-semibold shadow-sm shadow-indigo-600/20 transition"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+            </svg>
+            <span class="hidden sm:inline">Add Tenant</span>
+            <span class="sm:hidden">Add</span>
+          </button>
+
+          <a
+            href="/logout"
+            class="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 px-3 py-2 text-sm font-semibold transition"
+            title="Sign Out"
+          >
+            <svg class="w-4 h-4 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+            </svg>
+            <span class="hidden sm:inline">Logout</span>
+          </a>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-8">
+    <!-- Top Summary KPI Cards -->
+    <section aria-label="Monthly Summary Cards">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div>
+          <h1 class="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+            {{ summary.month_label }} Overview
+          </h1>
+          <p class="text-sm text-slate-500">Live collection status, electricity dues, and tenant maintenance tracking</p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <!-- Card 1: Total Collected Rent -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm hover:shadow-md transition">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
+              Collected (Clear)
+            </span>
+            <div class="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+              <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </div>
+          </div>
+          <div class="mt-4 text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums" id="kpi-collected">
+            {{ summary.total_collected_inr }}
+          </div>
+          <p class="mt-1 text-xs text-slate-500 font-medium">
+            <span class="font-semibold text-emerald-700">{{ summary.paid_count }}</span> of {{ summary.total_tenants }} tenants fully clear
+          </p>
+        </div>
+
+        <!-- Card 2: Total Pending Rent (Baki) -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm hover:shadow-md transition">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold uppercase tracking-wider text-rose-700 bg-rose-50 px-2.5 py-1 rounded-full border border-rose-200">
+              Pending (Baki)
+            </span>
+            <div class="w-9 h-9 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center">
+              <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </div>
+          </div>
+          <div class="mt-4 text-2xl sm:text-3xl font-extrabold text-rose-600 tabular-nums" id="kpi-pending">
+            {{ summary.total_pending_inr }}
+          </div>
+          <p class="mt-1 text-xs text-slate-500 font-medium">
+            <span class="font-semibold text-rose-600">{{ summary.pending_count }}</span> tenant(s) with pending balance
+          </p>
+        </div>
+
+        <!-- Card 3: Total Expected (Base + Electricity) -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm hover:shadow-md transition">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold uppercase tracking-wider text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-full border border-indigo-200">
+              Monthly Expected
+            </span>
+            <div class="w-9 h-9 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center">
+              <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+              </svg>
+            </div>
+          </div>
+          <div class="mt-4 text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums" id="kpi-expected">
+            {{ summary.total_expected_inr }}
+          </div>
+          <p class="mt-1 text-xs text-slate-500 font-medium">
+            Includes <span class="font-semibold text-amber-700">{{ summary.total_electricity_inr }}</span> electricity billing
+          </p>
+        </div>
+
+        <!-- Card 4: Maintenance Issues / Complaints -->
+        <a href="#complaints-section" class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm hover:shadow-md hover:border-amber-300 transition block">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold uppercase tracking-wider text-amber-800 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-200">
+              Active Issues
+            </span>
+            <div class="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
+              <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+              </svg>
+            </div>
+          </div>
+          <div class="mt-4 text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums" id="kpi-complaints">
+            {{ summary.open_complaints }}
+          </div>
+          <p class="mt-1 text-xs text-slate-500 font-medium">
+            Open / In Progress tickets &rarr; View portal
+          </p>
+        </a>
+      </div>
+    </section>
+
+    <!-- Section 1: Tenant Management & Rent Ledger Table -->
+    <section id="tenants-section" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="p-5 sm:p-6 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div>
+          <h2 class="text-lg font-extrabold text-slate-900">Tenant Directory &amp; Rent Status</h2>
+          <p class="text-sm text-slate-500">Manage tenant profiles, record partial/full payments, and inspect monthly rent breakdowns</p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <!-- Search Box -->
+          <div class="relative flex-1 sm:flex-initial sm:w-64">
+            <svg class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+            </svg>
+            <input
+              type="text"
+              id="tenant-search"
+              oninput="filterTenantTable()"
+              placeholder="Search name, flat, phone..."
+              class="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none"
+            />
+          </div>
+
+          <!-- Status Filter -->
+          <div class="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-bold">
+            <button type="button" onclick="setRentFilter('all')" data-rent-filter="all" class="rent-filter-btn px-3 py-1.5 rounded-lg bg-white text-slate-900 shadow-sm transition">
+              All
+            </button>
+            <button type="button" onclick="setRentFilter('Paid')" data-rent-filter="Paid" class="rent-filter-btn px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">
+              Paid (Clear)
+            </button>
+            <button type="button" onclick="setRentFilter('Pending')" data-rent-filter="Pending" class="rent-filter-btn px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">
+              Pending (Baki)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {% if tenant_rows %}
+      <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-slate-200 text-sm" id="tenants-table">
+          <thead class="bg-slate-50/80 text-xs font-bold uppercase tracking-wider text-slate-500">
+            <tr>
+              <th class="px-5 py-3.5 text-left">Tenant &amp; Credentials</th>
+              <th class="px-4 py-3.5 text-left">Room / Flat</th>
+              <th class="px-4 py-3.5 text-left">Monthly Breakdown</th>
+              <th class="px-4 py-3.5 text-right">Paid</th>
+              <th class="px-4 py-3.5 text-right">Pending (Baki)</th>
+              <th class="px-4 py-3.5 text-center">Status</th>
+              <th class="px-5 py-3.5 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 bg-white">
+            {% for row in tenant_rows %}
+            {% set t = row.tenant %}
+            {% set r = row.rent %}
+            {% set e = row.electricity %}
+            <tr
+              class="tenant-row hover:bg-slate-50/80 transition"
+              data-tenant-id="{{ t.id }}"
+              data-status="{{ r.status }}"
+              data-search="{{ (t.full_name ~ ' ' ~ t.room_number ~ ' ' ~ t.phone ~ ' ' ~ t.login_id) | lower }}"
+            >
+              <!-- Tenant & Credentials -->
+              <td class="px-5 py-4 align-top">
+                <div class="flex items-start gap-3">
+                  <div class="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-700 font-bold flex items-center justify-center shrink-0 border border-indigo-100">
+                    {{ t.full_name[:2] | upper }}
+                  </div>
+                  <div>
+                    <div class="font-bold text-slate-900">{{ t.full_name }}</div>
+                    <div class="text-xs text-slate-500 mt-0.5">{{ t.phone }}</div>
+                    <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
+                      <span class="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono text-[11px] font-semibold">
+                        ID: {{ t.login_id }}
+                      </span>
+                      <span class="text-[11px] text-slate-400">
+                        Joined {{ t.join_date.strftime('%d %b %Y') }} &bull; Dep: {{ t.security_deposit | inr }}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </td>
+
+              <!-- Room / Flat -->
+              <td class="px-4 py-4 align-top whitespace-nowrap">
+                <span class="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 font-bold text-xs border border-slate-200">
+                  {{ t.room_number }}
+                </span>
+              </td>
+
+              <!-- Monthly Breakdown -->
+              <td class="px-4 py-4 align-top tabular-nums">
+                <div class="space-y-0.5 text-xs">
+                  <div class="flex items-center justify-between gap-4 text-slate-600">
+                    <span>Base Rent:</span>
+                    <span class="font-semibold text-slate-800">{{ r.base_rent | inr }}</span>
+                  </div>
+                  <div class="flex items-center justify-between gap-4 text-slate-600">
+                    <span>Electricity:</span>
+                    {% if e %}
+                    <span class="font-semibold text-amber-700" title="{{ e.units_used | int if e.units_used == e.units_used|int else e.units_used }} units × {{ e.rate_per_unit | inr }}/u">
+                      + {{ r.electricity_amount | inr }}
+                    </span>
+                    {% else %}
+                    <span class="text-slate-400">₹0</span>
+                    {% endif %}
+                  </div>
+                  {% if e %}
+                  <div class="text-[11px] text-slate-400">
+                    ({{ '%g' | format(e.units_used) }} u &times; {{ e.rate_per_unit | inr }})
+                  </div>
+                  {% endif %}
+                  <div class="pt-1 border-t border-slate-100 flex items-center justify-between gap-4 font-bold text-slate-900 text-sm">
+                    <span>Total Due:</span>
+                    <span>{{ r.total_due | inr }}</span>
+                  </div>
+                </div>
+              </td>
+
+              <!-- Paid -->
+              <td class="px-4 py-4 align-top text-right whitespace-nowrap tabular-nums">
+                <div class="font-bold text-emerald-700">{{ r.amount_paid | inr }}</div>
+                {% if r.last_payment_date %}
+                <div class="text-[11px] text-slate-400 mt-0.5">{{ r.last_payment_date.strftime('%d %b %Y') }}</div>
+                {% endif %}
+              </td>
+
+              <!-- Pending (Baki) -->
+              <td class="px-4 py-4 align-top text-right whitespace-nowrap tabular-nums">
+                {% if r.pending_amount > 0 %}
+                <div class="font-extrabold text-rose-600">{{ r.pending_amount | inr }}</div>
+                {% else %}
+                <div class="font-semibold text-slate-400">₹0</div>
+                {% endif %}
+              </td>
+
+              <!-- Status Badge -->
+              <td class="px-4 py-4 align-top text-center whitespace-nowrap">
+                {% if r.status == 'Paid' %}
+                <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                  Paid (Clear)
+                </span>
+                {% else %}
+                <div class="inline-flex flex-col items-center gap-1">
+                  <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                    <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+                    Pending (Baki)
+                  </span>
+                  {% if row.is_partial %}
+                  <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                    Partial Paid
+                  </span>
+                  {% endif %}
+                </div>
+                {% endif %}
+              </td>
+
+              <!-- Actions -->
+              <td class="px-5 py-4 align-top text-right whitespace-nowrap">
+                <div class="inline-flex flex-wrap justify-end gap-1.5">
+                  {% if r.status == 'Pending' and row.whatsapp_url %}
+                  <a
+                    href="{{ row.whatsapp_url }}"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1ebe5d] text-white text-xs font-bold transition shadow-sm"
+                    title="Send WhatsApp Rent Reminder ({{ t.phone }})"
+                  >
+                    <svg class="w-3.5 h-3.5 fill-current shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M20.52 3.48A11.86 11.86 0 0012.06 0C5.46 0 .1 5.36.1 11.96c0 2.1.55 4.16 1.6 5.97L0 24l6.24-1.64a11.9 11.9 0 005.82 1.49h.01c6.6 0 11.96-5.36 11.96-11.96 0-3.2-1.25-6.2-3.51-8.41zm-8.46 18.35h-.01a9.9 9.9 0 01-5.04-1.38l-.36-.22-3.7.97.99-3.61-.24-.37a9.9 9.9 0 01-1.52-5.26c0-5.47 4.45-9.92 9.93-9.92 2.65 0 5.14 1.03 7.01 2.91a9.86 9.86 0 012.91 7.01c0 5.47-4.46 9.92-9.93 9.92zm5.44-7.43c-.3-.15-1.76-.87-2.04-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.79-1.49-1.77-1.66-2.07-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.07-.15-.67-1.61-.92-2.21-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.8.37-.27.3-1.05 1.02-1.05 2.49 0 1.46 1.07 2.88 1.22 3.08.15.2 2.11 3.22 5.11 4.51.71.31 1.27.49 1.71.63.72.23 1.37.2 1.89.12.58-.09 1.76-.72 2.01-1.42.25-.7.25-1.3.17-1.42-.07-.12-.27-.2-.57-.35z"/>
+                    </svg>
+                    <span>Send WhatsApp Reminder</span>
+                  </a>
+                  {% endif %}
+                  {% if r.status == 'Pending' %}
+                  <button
+                    type="button"
+                    onclick="quickMarkPaid({{ t.id }})"
+                    class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-sm"
+                    title="Mark Full Month Paid (Clear)"
+                  >
+                    Mark Paid
+                  </button>
+                  {% endif %}
+                  <button
+                    type="button"
+                    onclick="openPaymentModal({{ t.id }})"
+                    class="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold border border-indigo-200 transition"
+                    title="Update or Record Partial Payment"
+                  >
+                    Payment
+                  </button>
+                  <button
+                    type="button"
+                    onclick="jumpToElectricity({{ t.id }})"
+                    class="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold border border-amber-200 transition"
+                    title="Calculate Electricity Bill"
+                  >
+                    Elec
+                  </button>
+                  <button
+                    type="button"
+                    onclick="openLedgerModal({{ t.id }})"
+                    class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition"
+                    title="View Rent & Payment History"
+                  >
+                    History
+                  </button>
+                  <button
+                    type="button"
+                    onclick="openTenantModal('edit', {{ t.id }})"
+                    class="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 transition"
+                    title="Edit Tenant"
+                  >
+                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    onclick="openDeleteModal({{ t.id }})"
+                    class="p-1.5 rounded-lg border border-rose-200 hover:bg-rose-50 text-rose-600 transition"
+                    title="Delete Tenant"
+                  >
+                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                    </svg>
+                  </button>
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div id="no-filter-matches" class="hidden py-10 text-center text-sm text-slate-500">
+        No tenants match your search or status filter.
+      </div>
+      {% else %}
+      <div class="py-14 px-6 text-center">
+        <div class="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto mb-3">
+          <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+          </svg>
+        </div>
+        <h3 class="text-base font-bold text-slate-900">No tenants added yet</h3>
+        <p class="text-sm text-slate-500 mt-1">Add your first tenant to start tracking monthly rent and electricity bills.</p>
+        <button type="button" onclick="openTenantModal('add')" class="mt-4 inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 text-sm font-semibold">
+          + Add First Tenant
+        </button>
+      </div>
+      {% endif %}
+    </section>
+
+    <!-- Section 2: Manual Electricity Bill Calculator -->
+    <section id="electricity-section" class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- Calculator Card -->
+      <div class="lg:col-span-6 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 transition-all" id="elec-calc-card">
+        <div class="flex items-center gap-3 mb-5">
+          <div class="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+            </svg>
+          </div>
+          <div>
+            <h2 class="text-lg font-extrabold text-slate-900">Manual Electricity Bill Calculator</h2>
+            <p class="text-xs text-slate-500">Enter sub-meter readings to automatically add electricity charges to monthly rent due</p>
+          </div>
+        </div>
+
+        <form id="electricity-form" onsubmit="submitElectricityBill(event)" class="space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label for="elec-tenant-id" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Select Tenant</label>
+              <select
+                id="elec-tenant-id"
+                onchange="onElecTenantChanged()"
+                required
+                class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none"
+              >
+                {% if tenant_rows %}
+                  {% for row in tenant_rows %}
+                  <option value="{{ row.tenant.id }}">{{ row.tenant.room_number }} — {{ row.tenant.full_name }}</option>
+                  {% endfor %}
+                {% else %}
+                  <option value="">No tenants available</option>
+                {% endif %}
+              </select>
+            </div>
+            <div>
+              <label for="elec-month" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Billing Month</label>
+              <input
+                type="month"
+                id="elec-month"
+                value="{{ selected_month }}"
+                required
+                class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none"
+              />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label for="elec-prev" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Previous Reading</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                id="elec-prev"
+                required
+                oninput="recomputeElecPreview()"
+                placeholder="e.g. 1240"
+                class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-mono font-semibold text-slate-900 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none"
+              />
+            </div>
+            <div>
+              <label for="elec-curr" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Current Reading</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                id="elec-curr"
+                required
+                oninput="recomputeElecPreview()"
+                placeholder="e.g. 1365"
+                class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-mono font-semibold text-slate-900 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none"
+              />
+            </div>
+            <div>
+              <label for="elec-rate" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Rate / Unit (₹)</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                id="elec-rate"
+                value="10"
+                required
+                oninput="recomputeElecPreview()"
+                class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-mono font-semibold text-slate-900 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none"
+              />
+            </div>
+          </div>
+
+          <!-- Live Calculation Breakdown Box -->
+          <div class="rounded-2xl bg-slate-900 text-white p-4 space-y-2.5">
+            <div class="flex items-center justify-between text-xs text-slate-300">
+              <span>Total Units Used (Current &minus; Previous)</span>
+              <span class="font-mono font-bold text-amber-300 text-sm" id="elec-preview-units">0 units</span>
+            </div>
+            <div class="flex items-center justify-between text-xs text-slate-300">
+              <span>Calculated Electricity Bill (Units &times; Rate)</span>
+              <span class="font-bold text-amber-400 text-base tabular-nums" id="elec-preview-bill">₹0</span>
+            </div>
+            <div class="pt-2.5 border-t border-slate-700/80 flex flex-wrap items-center justify-between gap-2">
+              <div class="text-xs text-slate-300">
+                Base Rent (<span id="elec-preview-base" class="font-semibold text-white">₹0</span>) + Electricity
+              </div>
+              <div class="text-right">
+                <span class="text-[11px] uppercase tracking-wider text-slate-400 block">New Total Monthly Due</span>
+                <span class="text-xl font-extrabold text-emerald-400 tabular-nums" id="elec-preview-total">₹0</span>
+              </div>
+            </div>
+            <p id="elec-preview-error" class="hidden text-xs font-semibold text-rose-400 pt-1">
+              Current reading cannot be less than previous meter reading.
+            </p>
+          </div>
+
+          <button
+            type="submit"
+            id="elec-submit-btn"
+            {% if not tenant_rows %}disabled{% endif %}
+            class="w-full rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 disabled:cursor-not-allowed text-slate-950 font-extrabold py-2.5 px-4 shadow-sm transition flex items-center justify-center gap-2"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+            </svg>
+            Calculate &amp; Add to Tenant Monthly Due
+          </button>
+        </form>
+      </div>
+
+      <!-- Billed Electricity Summary for Selected Month -->
+      <div class="lg:col-span-6 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 flex flex-col">
+        <div class="flex items-center justify-between mb-4">
+          <div>
+            <h3 class="text-base font-extrabold text-slate-900">Saved Meter Bills ({{ summary.month_label }})</h3>
+            <p class="text-xs text-slate-500">Automatically linked to each tenant's monthly rent due</p>
+          </div>
+          <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 tabular-nums">
+            Total: {{ summary.total_electricity_inr }}
+          </span>
+        </div>
+
+        {% if recent_bills %}
+        <div class="space-y-3 flex-1 overflow-y-auto max-h-[360px] pr-1">
+          {% for bill in recent_bills %}
+          <div class="rounded-xl border border-slate-200 p-3.5 hover:border-amber-300 transition flex items-center justify-between gap-3">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="font-bold text-slate-900 text-sm">{{ bill.tenant.full_name }}</span>
+                <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-bold">{{ bill.tenant.room_number }}</span>
+              </div>
+              <div class="text-xs text-slate-500 mt-1 font-mono">
+                Meter: {{ '%g' | format(bill.previous_reading) }} &rarr; {{ '%g' | format(bill.current_reading) }}
+                <span class="text-slate-700 font-semibold">({{ '%g' | format(bill.units_used) }} units &times; {{ bill.rate_per_unit | inr }})</span>
+              </div>
+            </div>
+            <div class="flex items-center gap-3 shrink-0">
+              <div class="text-right tabular-nums">
+                <div class="font-extrabold text-amber-700 text-base">{{ bill.total_amount | inr }}</div>
+              </div>
+              <button
+                type="button"
+                onclick="jumpToElectricity({{ bill.tenant_id }})"
+                class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700"
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                onclick="removeElectricityBill({{ bill.id }})"
+                class="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50"
+                title="Remove electricity bill"
+              >
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="flex-1 flex flex-col items-center justify-center py-10 text-center border border-dashed border-slate-200 rounded-xl bg-slate-50/50">
+          <p class="text-sm font-semibold text-slate-600">No electricity bills recorded for {{ summary.month_label }}</p>
+          <p class="text-xs text-slate-400 mt-1">Use the calculator on the left to compute and apply meter readings.</p>
+        </div>
+        {% endif %}
+      </div>
+    </section>
+
+    <!-- Section 3: Issue / Complaint Portal with Embedded Video Player -->
+    <section id="complaints-section" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="p-5 sm:p-6 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h2 class="text-lg font-extrabold text-slate-900">Tenant Complaints &amp; Maintenance Issues</h2>
+          <p class="text-sm text-slate-500">Review video attachments directly in-browser and toggle resolution progress</p>
+        </div>
+
+        <div class="inline-flex flex-wrap rounded-xl bg-slate-100 p-1 text-xs font-bold">
+          <button type="button" onclick="filterComplaints('all')" data-comp-filter="all" class="comp-filter-btn px-3 py-1.5 rounded-lg bg-white text-slate-900 shadow-sm transition">
+            All ({{ complaints | length }})
+          </button>
+          <button type="button" onclick="filterComplaints('Open')" data-comp-filter="Open" class="comp-filter-btn px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">
+            Open
+          </button>
+          <button type="button" onclick="filterComplaints('In Progress')" data-comp-filter="In Progress" class="comp-filter-btn px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">
+            In Progress
+          </button>
+          <button type="button" onclick="filterComplaints('Resolved')" data-comp-filter="Resolved" class="comp-filter-btn px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">
+            Resolved
+          </button>
+        </div>
+      </div>
+
+      <div class="p-5 sm:p-6">
+        {% if complaints %}
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-5" id="complaints-grid">
+          {% for c in complaints %}
+          <article
+            class="complaint-card rounded-2xl border border-slate-200 bg-slate-50/40 p-5 flex flex-col justify-between gap-4 transition hover:border-slate-300"
+            data-complaint-id="{{ c.id }}"
+            data-complaint-status="{{ c.status }}"
+          >
+            <div class="space-y-3">
+              <!-- Card Header -->
+              <div class="flex items-start justify-between gap-3">
+                <div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="px-2.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold">
+                      {{ c.tenant.room_number }}
+                    </span>
+                    <span class="text-xs font-semibold text-slate-600">{{ c.tenant.full_name }}</span>
+                    <span class="text-[11px] text-slate-400">&bull; {{ c.created_at.strftime('%d %b %Y, %I:%M %p') }}</span>
+                  </div>
+                  <h3 class="text-base font-extrabold text-slate-900 mt-2">{{ c.title }}</h3>
+                </div>
+
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <!-- Urgency Badge -->
+                  <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border
+                    {% if c.urgency == 'Urgent' %}bg-rose-100 text-rose-800 border-rose-300
+                    {% elif c.urgency == 'High' %}bg-orange-100 text-orange-800 border-orange-300
+                    {% elif c.urgency == 'Medium' %}bg-amber-100 text-amber-800 border-amber-300
+                    {% else %}bg-slate-100 text-slate-700 border-slate-200{% endif %}">
+                    {{ c.urgency }}
+                  </span>
+
+                  <!-- Delete Complaint -->
+                  <button
+                    type="button"
+                    onclick="deleteComplaint({{ c.id }})"
+                    class="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                    title="Delete complaint"
+                  >
+                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              <p class="text-sm text-slate-700 leading-relaxed whitespace-pre-line">{{ c.description }}</p>
+
+              <!-- Embedded HTML5 Video Player -->
+              {% if c.video_filename %}
+              <div class="rounded-xl overflow-hidden border border-slate-200 bg-slate-950">
+                <video
+                  controls
+                  preload="metadata"
+                  class="w-full max-h-64 bg-black"
+                >
+                  <source src="/uploads/videos/{{ c.video_filename }}" type="{{ c.video_mime_type or 'video/mp4' }}" />
+                  Your browser does not support HTML5 video playback.
+                </video>
+                <div class="px-3 py-1.5 bg-slate-900 text-[11px] text-slate-300 flex items-center justify-between">
+                  <span class="truncate">{{ c.video_original_name or c.video_filename }}</span>
+                  {% if c.video_size_bytes %}
+                  <span class="shrink-0 ml-2 text-slate-400">{{ '%.2f' | format(c.video_size_bytes / (1024 * 1024)) }} MB</span>
+                  {% endif %}
+                </div>
+              </div>
+              {% endif %}
+            </div>
+
+            <!-- Status Toggle & Landlord Note -->
+            <div class="pt-3 border-t border-slate-200 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Status Toggle:</span>
+                <div class="inline-flex rounded-xl bg-white border border-slate-200 p-1 gap-1" role="group">
+                  {% for st in ['Open', 'In Progress', 'Resolved'] %}
+                  <button
+                    type="button"
+                    onclick="updateComplaintStatus({{ c.id }}, '{{ st }}')"
+                    data-status-btn="{{ st }}"
+                    class="status-toggle-btn px-2.5 py-1 rounded-lg text-xs font-bold transition
+                      {% if c.status == st %}
+                        {% if st == 'Open' %}bg-rose-600 text-white shadow-sm
+                        {% elif st == 'In Progress' %}bg-amber-500 text-slate-950 shadow-sm
+                        {% else %}bg-emerald-600 text-white shadow-sm{% endif %}
+                      {% else %}text-slate-600 hover:bg-slate-100{% endif %}"
+                  >
+                    {{ st }}
+                  </button>
+                  {% endfor %}
+                </div>
+              </div>
+
+              <div class="flex items-center gap-2">
+                <input
+                  type="text"
+                  id="note-input-{{ c.id }}"
+                  value="{{ c.landlord_note or '' }}"
+                  placeholder="Optional note for tenant (e.g. Plumber arriving at 5 PM)..."
+                  class="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-indigo-500 outline-none"
+                />
+                <button
+                  type="button"
+                  onclick="saveComplaintNote({{ c.id }})"
+                  class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold shrink-0 transition"
+                >
+                  Save Note
+                </button>
+              </div>
+            </div>
+          </article>
+          {% endfor %}
+        </div>
+        <div id="no-complaints-match" class="hidden py-10 text-center text-sm text-slate-500">
+          No complaints in this status category.
+        </div>
+        {% else %}
+        <div class="py-12 text-center text-slate-500 text-sm">
+          No maintenance complaints have been submitted yet.
+        </div>
+        {% endif %}
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- ==================== MODALS ==================== -->
+
+<!-- Add / Edit Tenant Modal -->
+<div id="tenant-modal" class="hidden fixed inset-0 z-50 overflow-y-auto modal-backdrop bg-slate-900/60 flex items-center justify-center p-4">
+  <div class="modal-panel bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden">
+    <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+      <h3 class="text-lg font-extrabold text-slate-900" id="tenant-modal-title">Add New Tenant</h3>
+      <button type="button" onclick="closeModal('tenant-modal')" class="text-slate-400 hover:text-slate-700 text-2xl leading-none">&times;</button>
+    </div>
+
+    <form id="tenant-form" onsubmit="submitTenantForm(event)" class="p-6 space-y-4">
+      <input type="hidden" id="tm-mode" value="add" />
+      <input type="hidden" id="tm-id" value="" />
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div class="sm:col-span-2">
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Full Name *</label>
+          <input type="text" id="tm-name" required placeholder="e.g. Aarav Sharma" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Phone Number *</label>
+          <input type="text" id="tm-phone" required placeholder="+91 98765 43210" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Room / Flat Number *</label>
+          <input type="text" id="tm-room" required placeholder="e.g. Flat 101" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Monthly Base Rent (₹) *</label>
+          <input type="number" step="0.01" min="0" id="tm-rent" required placeholder="12000" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm tabular-nums focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Security Deposit (₹)</label>
+          <input type="number" step="0.01" min="0" id="tm-deposit" value="0" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm tabular-nums focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Join Date *</label>
+          <input type="date" id="tm-join-date" required class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Tenant Login ID *</label>
+          <input type="text" id="tm-login-id" required placeholder="e.g. flat101" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-mono focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none" />
+        </div>
+
+        <div class="sm:col-span-2">
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1" id="tm-password-label">Login Password *</label>
+          <input type="password" id="tm-password" minlength="4" placeholder="Min 4 characters" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none" />
+          <p class="text-[11px] text-slate-400 mt-1 hidden" id="tm-password-hint">Leave blank to keep existing tenant password.</p>
+        </div>
+      </div>
+
+      <div class="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
+        <button type="button" onclick="closeModal('tenant-modal')" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+          Cancel
+        </button>
+        <button type="submit" id="tm-submit-btn" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-sm">
+          Save Tenant
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Payment / Partial Payment Modal -->
+<div id="payment-modal" class="hidden fixed inset-0 z-50 overflow-y-auto modal-backdrop bg-slate-900/60 flex items-center justify-center p-4">
+  <div class="modal-panel bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full overflow-hidden">
+    <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+      <div>
+        <h3 class="text-lg font-extrabold text-slate-900">Record Rent Payment</h3>
+        <p class="text-xs text-slate-500" id="pm-tenant-subtitle"></p>
+      </div>
+      <button type="button" onclick="closeModal('payment-modal')" class="text-slate-400 hover:text-slate-700 text-2xl leading-none">&times;</button>
+    </div>
+
+    <form onsubmit="submitPaymentForm(event)" class="p-6 space-y-4">
+      <input type="hidden" id="pm-tenant-id" />
+
+      <!-- Summary Strip -->
+      <div class="rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-xs space-y-1.5 tabular-nums">
+        <div class="flex justify-between">
+          <span class="text-slate-500">Total Monthly Due (Base + Elec):</span>
+          <span class="font-bold text-slate-900" id="pm-total-due">₹0</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-500">Already Paid:</span>
+          <span class="font-bold text-emerald-700" id="pm-already-paid">₹0</span>
+        </div>
+        <div class="pt-1.5 border-t border-slate-200 flex justify-between text-sm">
+          <span class="font-bold text-slate-700">Remaining Pending (Baki):</span>
+          <span class="font-extrabold text-rose-600" id="pm-remaining">₹0</span>
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Update Mode</label>
+        <div class="grid grid-cols-2 gap-2">
+          <label class="cursor-pointer">
+            <input type="radio" name="pm-action" value="add_payment" checked onchange="onPaymentModeChange()" class="peer sr-only" />
+            <div class="text-center py-2 px-3 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 peer-checked:border-indigo-600 peer-checked:bg-indigo-50 peer-checked:text-indigo-700 transition">
+              + Add Payment
+            </div>
+          </label>
+          <label class="cursor-pointer">
+            <input type="radio" name="pm-action" value="set_paid" onchange="onPaymentModeChange()" class="peer sr-only" />
+            <div class="text-center py-2 px-3 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 peer-checked:border-indigo-600 peer-checked:bg-indigo-50 peer-checked:text-indigo-700 transition">
+              Set Total Paid
+            </div>
+          </label>
+        </div>
+      </div>
+
+      <div>
+        <div class="flex items-center justify-between mb-1">
+          <label for="pm-amount" class="block text-xs font-bold uppercase tracking-wider text-slate-600" id="pm-amount-label">Amount Received (₹)</label>
+          <button type="button" onclick="fillRemainingPayment()" class="text-xs font-bold text-indigo-600 hover:text-indigo-800">
+            Fill Remaining Baki
+          </button>
+        </div>
+        <input type="number" step="0.01" min="0" id="pm-amount" required class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-bold tabular-nums focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none" />
+      </div>
+
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label for="pm-mode" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Payment Mode</label>
+          <select id="pm-mode" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold focus:border-indigo-500 outline-none">
+            <option value="UPI">UPI</option>
+            <option value="Cash">Cash</option>
+            <option value="Bank Transfer">Bank Transfer</option>
+          </select>
+        </div>
+        <div>
+          <label for="pm-date" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Date</label>
+          <input type="date" id="pm-date" value="{{ today_iso }}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 outline-none" />
+        </div>
+      </div>
+
+      <div>
+        <label for="pm-note" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Note / Reference</label>
+        <input type="text" id="pm-note" placeholder="e.g. GPay ref #4812" class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-indigo-500 outline-none" />
+      </div>
+
+      <div class="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">
+        <button type="button" onclick="closeModal('payment-modal')" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+          Cancel
+        </button>
+        <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm">
+          Update Rent Balance
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Tenant Ledger History Modal -->
+<div id="ledger-modal" class="hidden fixed inset-0 z-50 overflow-y-auto modal-backdrop bg-slate-900/60 flex items-center justify-center p-4">
+  <div class="modal-panel bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-2xl w-full overflow-hidden">
+    <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+      <div>
+        <h3 class="text-lg font-extrabold text-slate-900" id="lm-title">Tenant Ledger History</h3>
+        <p class="text-xs text-slate-500" id="lm-subtitle"></p>
+      </div>
+      <button type="button" onclick="closeModal('ledger-modal')" class="text-slate-400 hover:text-slate-700 text-2xl leading-none">&times;</button>
+    </div>
+    <div class="p-6 max-h-[75vh] overflow-y-auto space-y-6" id="lm-body">
+      <p class="text-sm text-slate-500">Loading history...</p>
+    </div>
+  </div>
+</div>
+
+<!-- Delete Confirmation Modal -->
+<div id="delete-modal" class="hidden fixed inset-0 z-50 overflow-y-auto modal-backdrop bg-slate-900/60 flex items-center justify-center p-4">
+  <div class="modal-panel bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-sm w-full p-6">
+    <div class="w-11 h-11 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mb-4">
+      <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+      </svg>
+    </div>
+    <h3 class="text-lg font-extrabold text-slate-900">Delete Tenant Record?</h3>
+    <p class="text-sm text-slate-600 mt-1.5">
+      This will permanently remove <strong id="dm-tenant-name"></strong> along with all their rent ledgers, electricity bills, and uploaded complaint videos.
+    </p>
+    <input type="hidden" id="dm-tenant-id" />
+    <div class="mt-6 flex items-center justify-end gap-2.5">
+      <button type="button" onclick="closeModal('delete-modal')" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+        Cancel
+      </button>
+      <button type="button" onclick="confirmDeleteTenant()" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold shadow-sm">
+        Delete Permanently
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Bootstrap Dashboard Data -->
+<script id="dashboard-data" type="application/json">
+{
+  "selectedMonth": {{ selected_month | tojson }},
+  "todayIso": {{ today_iso | tojson }},
+  "tenants": [
+    {% for row in tenant_rows %}
+    {
+      "id": {{ row.tenant.id }},
+      "full_name": {{ row.tenant.full_name | tojson }},
+      "phone": {{ row.tenant.phone | tojson }},
+      "room_number": {{ row.tenant.room_number | tojson }},
+      "monthly_base_rent": {{ row.tenant.monthly_base_rent }},
+      "security_deposit": {{ row.tenant.security_deposit }},
+      "join_date": {{ row.tenant.join_date.isoformat() | tojson }},
+      "login_id": {{ row.tenant.login_id | tojson }},
+      "rent": {
+        "base_rent": {{ row.rent.base_rent }},
+        "electricity_amount": {{ row.rent.electricity_amount }},
+        "total_due": {{ row.rent.total_due }},
+        "amount_paid": {{ row.rent.amount_paid }},
+        "pending_amount": {{ row.rent.pending_amount }},
+        "status": {{ row.rent.status | tojson }}
+      },
+      "electricity": {% if row.electricity %}{
+        "id": {{ row.electricity.id }},
+        "previous_reading": {{ row.electricity.previous_reading }},
+        "current_reading": {{ row.electricity.current_reading }},
+        "units_used": {{ row.electricity.units_used }},
+        "rate_per_unit": {{ row.electricity.rate_per_unit }},
+        "total_amount": {{ row.electricity.total_amount }}
+      }{% else %}null{% endif %},
+      "suggested_prev_reading": {{ row.suggested_prev_reading }}
+    }{% if not loop.last %},{% endif %}
+    {% endfor %}
+  ]
+}
+</script>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const DASHBOARD = JSON.parse(document.getElementById("dashboard-data").textContent);
+  const TENANT_MAP = new Map(DASHBOARD.tenants.map((t) => [t.id, t]));
+  let activeRentFilter = "all";
+
+  document.addEventListener("DOMContentLoaded", () => {
+    if (DASHBOARD.tenants.length > 0) {
+      onElecTenantChanged();
+    }
+  });
+
+  function openModal(id) {
+    document.getElementById(id).classList.remove("hidden");
+  }
+
+  function closeModal(id) {
+    document.getElementById(id).classList.add("hidden");
+  }
+
+  // ---------- Search & Filters ----------
+  function setRentFilter(statusVal) {
+    activeRentFilter = statusVal;
+    document.querySelectorAll(".rent-filter-btn").forEach((btn) => {
+      const match = btn.dataset.rentFilter === statusVal;
+      btn.classList.toggle("bg-white", match);
+      btn.classList.toggle("text-slate-900", match);
+      btn.classList.toggle("shadow-sm", match);
+      btn.classList.toggle("text-slate-600", !match);
+    });
+    filterTenantTable();
+  }
+
+  function filterTenantTable() {
+    const q = (document.getElementById("tenant-search")?.value || "").trim().toLowerCase();
+    const rows = document.querySelectorAll(".tenant-row");
+    let visible = 0;
+
+    rows.forEach((row) => {
+      const hay = row.dataset.search || "";
+      const st = row.dataset.status || "";
+      const matchesQuery = !q || hay.includes(q);
+      const matchesStatus = activeRentFilter === "all" || st === activeRentFilter;
+      const show = matchesQuery && matchesStatus;
+      row.classList.toggle("hidden", !show);
+      if (show) visible += 1;
+    });
+
+    const emptyNotice = document.getElementById("no-filter-matches");
+    if (emptyNotice) {
+      emptyNotice.classList.toggle("hidden", visible > 0 || rows.length === 0);
+    }
+  }
+
+  // ---------- Tenant Add / Edit / Delete ----------
+  function openTenantModal(mode, tenantId = null) {
+    document.getElementById("tm-mode").value = mode;
+    const pwdInput = document.getElementById("tm-password");
+    const pwdHint = document.getElementById("tm-password-hint");
+    const pwdLabel = document.getElementById("tm-password-label");
+
+    if (mode === "edit" && tenantId !== null) {
+      const t = TENANT_MAP.get(tenantId);
+      if (!t) return;
+      document.getElementById("tenant-modal-title").textContent = `Edit Tenant — ${t.full_name}`;
+      document.getElementById("tm-id").value = t.id;
+      document.getElementById("tm-name").value = t.full_name;
+      document.getElementById("tm-phone").value = t.phone;
+      document.getElementById("tm-room").value = t.room_number;
+      document.getElementById("tm-rent").value = t.monthly_base_rent;
+      document.getElementById("tm-deposit").value = t.security_deposit;
+      document.getElementById("tm-join-date").value = t.join_date;
+      document.getElementById("tm-login-id").value = t.login_id;
+      pwdInput.value = "";
+      pwdInput.required = false;
+      pwdLabel.textContent = "Reset Password (Optional)";
+      pwdHint.classList.remove("hidden");
+      document.getElementById("tm-submit-btn").textContent = "Update Tenant";
+    } else {
+      document.getElementById("tenant-modal-title").textContent = "Add New Tenant";
+      document.getElementById("tm-id").value = "";
+      document.getElementById("tenant-form").reset();
+      document.getElementById("tm-deposit").value = "0";
+      document.getElementById("tm-join-date").value = DASHBOARD.todayIso;
+      pwdInput.required = true;
+      pwdLabel.textContent = "Login Password *";
+      pwdHint.classList.add("hidden");
+      document.getElementById("tm-submit-btn").textContent = "Add Tenant";
+    }
+    openModal("tenant-modal");
+  }
+
+  async function submitTenantForm(event) {
+    event.preventDefault();
+    const mode = document.getElementById("tm-mode").value;
+    const tenantId = document.getElementById("tm-id").value;
+    const payload = {
+      full_name: document.getElementById("tm-name").value.trim(),
+      phone: document.getElementById("tm-phone").value.trim(),
+      room_number: document.getElementById("tm-room").value.trim(),
+      monthly_base_rent: Number(document.getElementById("tm-rent").value),
+      security_deposit: Number(document.getElementById("tm-deposit").value || 0),
+      join_date: document.getElementById("tm-join-date").value,
+      login_id: document.getElementById("tm-login-id").value.trim(),
+      password: document.getElementById("tm-password").value,
+      billing_month: DASHBOARD.selectedMonth,
+    };
+
+    try {
+      let data;
+      if (mode === "edit") {
+        data = await apiRequest(`/api/tenants/${tenantId}`, {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        });
+      } else {
+        data = await apiRequest("/api/tenants", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+      }
+      saveFlashToast(data.message, "success");
+      window.location.reload();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  function openDeleteModal(tenantId) {
+    const t = TENANT_MAP.get(tenantId);
+    if (!t) return;
+    document.getElementById("dm-tenant-id").value = t.id;
+    document.getElementById("dm-tenant-name").textContent = `${t.full_name} (${t.room_number})`;
+    openModal("delete-modal");
+  }
+
+  async function confirmDeleteTenant() {
+    const tenantId = document.getElementById("dm-tenant-id").value;
+    try {
+      const data = await apiRequest(`/api/tenants/${tenantId}`, { method: "DELETE" });
+      saveFlashToast(data.message, "success");
+      window.location.reload();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  // ---------- Rent Payments ----------
+  async function quickMarkPaid(tenantId) {
+    try {
+      const data = await apiRequest(`/api/rent/${tenantId}/payment`, {
+        method: "POST",
+        body: JSON.stringify({
+          billing_month: DASHBOARD.selectedMonth,
+          action: "mark_paid",
+          payment_mode: "UPI",
+          payment_date: DASHBOARD.todayIso,
+          note: "Marked Paid (Clear) from dashboard",
+        }),
+      });
+      saveFlashToast(data.message, "success");
+      window.location.reload();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  function openPaymentModal(tenantId) {
+    const t = TENANT_MAP.get(tenantId);
+    if (!t) return;
+    document.getElementById("pm-tenant-id").value = t.id;
+    document.getElementById("pm-tenant-subtitle").textContent = `${t.full_name} (${t.room_number}) • ${DASHBOARD.selectedMonth}`;
+    document.getElementById("pm-total-due").textContent = formatINR(t.rent.total_due);
+    document.getElementById("pm-already-paid").textContent = formatINR(t.rent.amount_paid);
+    document.getElementById("pm-remaining").textContent = formatINR(t.rent.pending_amount);
+    document.querySelector('input[name="pm-action"][value="add_payment"]').checked = true;
+    document.getElementById("pm-amount").value = t.rent.pending_amount > 0 ? t.rent.pending_amount : "";
+    document.getElementById("pm-note").value = "";
+    onPaymentModeChange();
+    openModal("payment-modal");
+  }
+
+  function onPaymentModeChange() {
+    const action = document.querySelector('input[name="pm-action"]:checked')?.value || "add_payment";
+    const tenantId = Number(document.getElementById("pm-tenant-id").value);
+    const t = TENANT_MAP.get(tenantId);
+    const label = document.getElementById("pm-amount-label");
+    if (action === "set_paid") {
+      label.textContent = "New Total Paid Amount (₹)";
+      if (t) document.getElementById("pm-amount").value = t.rent.amount_paid;
+    } else {
+      label.textContent = "Additional Amount Received (₹)";
+      if (t && t.rent.pending_amount > 0) {
+        document.getElementById("pm-amount").value = t.rent.pending_amount;
+      }
+    }
+  }
+
+  function fillRemainingPayment() {
+    const tenantId = Number(document.getElementById("pm-tenant-id").value);
+    const t = TENANT_MAP.get(tenantId);
+    if (!t) return;
+    const action = document.querySelector('input[name="pm-action"]:checked')?.value || "add_payment";
+    document.getElementById("pm-amount").value = action === "set_paid" ? t.rent.total_due : t.rent.pending_amount;
+  }
+
+  async function submitPaymentForm(event) {
+    event.preventDefault();
+    const tenantId = document.getElementById("pm-tenant-id").value;
+    const action = document.querySelector('input[name="pm-action"]:checked')?.value || "add_payment";
+    const payload = {
+      billing_month: DASHBOARD.selectedMonth,
+      action,
+      amount: Number(document.getElementById("pm-amount").value),
+      payment_mode: document.getElementById("pm-mode").value,
+      payment_date: document.getElementById("pm-date").value || DASHBOARD.todayIso,
+      note: document.getElementById("pm-note").value.trim() || null,
+    };
+
+    try {
+      const data = await apiRequest(`/api/rent/${tenantId}/payment`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      saveFlashToast(data.message, "success");
+      window.location.reload();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  // ---------- Tenant Ledger History ----------
+  async function openLedgerModal(tenantId) {
+    const body = document.getElementById("lm-body");
+    body.innerHTML = `<p class="text-sm text-slate-500">Loading ledger history...</p>`;
+    openModal("ledger-modal");
+    try {
+      const data = await apiRequest(`/api/tenants/${tenantId}/history`);
+      document.getElementById("lm-title").textContent = `${data.tenant.full_name} — Rent & Payment Ledger`;
+      document.getElementById("lm-subtitle").textContent = `${data.tenant.room_number} • ${data.tenant.phone} • Security Deposit: ${data.tenant.security_deposit_inr}`;
+
+      const monthRows = data.months
+        .map(
+          (m) => `
+          <tr class="border-b border-slate-100">
+            <td class="py-2.5 px-3 font-semibold text-slate-800">${escapeHtml(m.month_label)}</td>
+            <td class="py-2.5 px-3 text-right tabular-nums">${escapeHtml(m.base_rent_inr)}</td>
+            <td class="py-2.5 px-3 text-right tabular-nums text-amber-700">${escapeHtml(m.electricity_inr)}${m.units_used !== null ? ` <span class="text-[11px] text-slate-400">(${escapeHtml(m.units_used)}u)</span>` : ""}</td>
+            <td class="py-2.5 px-3 text-right tabular-nums font-bold">${escapeHtml(m.total_due_inr)}</td>
+            <td class="py-2.5 px-3 text-right tabular-nums text-emerald-700 font-semibold">${escapeHtml(m.amount_paid_inr)}</td>
+            <td class="py-2.5 px-3 text-right tabular-nums font-bold ${m.status === "Paid" ? "text-slate-400" : "text-rose-600"}">${escapeHtml(m.pending_inr)}</td>
+            <td class="py-2.5 px-3 text-center">
+              <span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${m.status === "Paid" ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}">
+                ${m.status === "Paid" ? "Paid (Clear)" : "Pending (Baki)"}
+              </span>
+            </td>
+          </tr>`
+        )
+        .join("");
+
+      const paymentRows = data.payments.length
+        ? data.payments
+            .map(
+              (p) => `
+              <div class="flex items-center justify-between py-2 border-b border-slate-100 last:border-0 text-xs">
+                <div>
+                  <span class="font-bold text-slate-800">${escapeHtml(p.amount_inr)}</span>
+                  <span class="ml-1.5 px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold">${escapeHtml(p.payment_mode)}</span>
+                  <span class="text-slate-500 ml-1.5">${escapeHtml(p.billing_month)}</span>
+                  ${p.note ? `<span class="text-slate-400 ml-1">&bull; ${escapeHtml(p.note)}</span>` : ""}
+                </div>
+                <span class="text-slate-500 font-medium">${escapeHtml(p.payment_date)}</span>
+              </div>`
+            )
+            .join("")
+        : `<p class="text-xs text-slate-400">No payments logged yet.</p>`;
+
+      body.innerHTML = `
+        <div>
+          <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Monthly Statements</h4>
+          <div class="overflow-x-auto rounded-xl border border-slate-200">
+            <table class="min-w-full text-xs">
+              <thead class="bg-slate-50 text-slate-500 uppercase font-bold border-b border-slate-200">
+                <tr>
+                  <th class="py-2.5 px-3 text-left">Month</th>
+                  <th class="py-2.5 px-3 text-right">Base</th>
+                  <th class="py-2.5 px-3 text-right">Elec</th>
+                  <th class="py-2.5 px-3 text-right">Due</th>
+                  <th class="py-2.5 px-3 text-right">Paid</th>
+                  <th class="py-2.5 px-3 text-right">Baki</th>
+                  <th class="py-2.5 px-3 text-center">Status</th>
+                </tr>
+              </thead>
+              <tbody>${monthRows}</tbody>
+            </table>
+          </div>
+        </div>
+        <div>
+          <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Recent Payment Transactions</h4>
+          <div class="rounded-xl border border-slate-200 px-3.5 py-1 bg-slate-50/40">${paymentRows}</div>
+        </div>
+      `;
+    } catch (err) {
+      body.innerHTML = `<p class="text-sm text-rose-600">${err.message}</p>`;
+    }
+  }
+
+  // ---------- Electricity Calculator ----------
+  function jumpToElectricity(tenantId) {
+    const select = document.getElementById("elec-tenant-id");
+    select.value = String(tenantId);
+    onElecTenantChanged();
+    const section = document.getElementById("electricity-section");
+    section.scrollIntoView({ behavior: "smooth", block: "center" });
+    const card = document.getElementById("elec-calc-card");
+    card.classList.add("ring-4", "ring-amber-400/40");
+    setTimeout(() => card.classList.remove("ring-4", "ring-amber-400/40"), 1500);
+    document.getElementById("elec-curr").focus();
+  }
+
+  function onElecTenantChanged() {
+    const tenantId = Number(document.getElementById("elec-tenant-id").value);
+    const t = TENANT_MAP.get(tenantId);
+    if (!t) return;
+
+    const prevInput = document.getElementById("elec-prev");
+    const currInput = document.getElementById("elec-curr");
+    const rateInput = document.getElementById("elec-rate");
+
+    if (t.electricity) {
+      prevInput.value = t.electricity.previous_reading;
+      currInput.value = t.electricity.current_reading;
+      rateInput.value = t.electricity.rate_per_unit;
+    } else {
+      prevInput.value = t.suggested_prev_reading || 0;
+      currInput.value = "";
+      rateInput.value = 10;
+    }
+    recomputeElecPreview();
+  }
+
+  function recomputeElecPreview() {
+    const tenantId = Number(document.getElementById("elec-tenant-id").value);
+    const t = TENANT_MAP.get(tenantId);
+    const baseRent = t ? Number(t.rent.base_rent) : 0;
+
+    const prev = Number(document.getElementById("elec-prev").value || 0);
+    const currRaw = document.getElementById("elec-curr").value;
+    const curr = currRaw === "" ? prev : Number(currRaw);
+    const rate = Number(document.getElementById("elec-rate").value || 0);
+
+    const errEl = document.getElementById("elec-preview-error");
+    const submitBtn = document.getElementById("elec-submit-btn");
+
+    const diff = curr - prev;
+    if (currRaw !== "" && diff < 0) {
+      errEl.classList.remove("hidden");
+      submitBtn.disabled = true;
+      document.getElementById("elec-preview-units").textContent = "Invalid";
+      document.getElementById("elec-preview-bill").textContent = "₹0";
+      document.getElementById("elec-preview-base").textContent = formatINR(baseRent);
+      document.getElementById("elec-preview-total").textContent = formatINR(baseRent);
+      return;
+    }
+
+    errEl.classList.add("hidden");
+    submitBtn.disabled = !t;
+
+    const units = Math.max(0, Math.round(diff * 100) / 100);
+    const bill = Math.round(units * Math.max(0, rate) * 100) / 100;
+    const newTotal = Math.round((baseRent + bill) * 100) / 100;
+
+    document.getElementById("elec-preview-units").textContent = `${units} units`;
+    document.getElementById("elec-preview-bill").textContent = formatINR(bill);
+    document.getElementById("elec-preview-base").textContent = formatINR(baseRent);
+    document.getElementById("elec-preview-total").textContent = formatINR(newTotal);
+  }
+
+  async function submitElectricityBill(event) {
+    event.preventDefault();
+    const payload = {
+      tenant_id: Number(document.getElementById("elec-tenant-id").value),
+      billing_month: document.getElementById("elec-month").value,
+      previous_reading: Number(document.getElementById("elec-prev").value),
+      current_reading: Number(document.getElementById("elec-curr").value),
+      rate_per_unit: Number(document.getElementById("elec-rate").value),
+    };
+
+    try {
+      const data = await apiRequest("/api/electricity", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      saveFlashToast(data.message, "success");
+      window.location.href = `/landlord?month=${encodeURIComponent(payload.billing_month)}#electricity-section`;
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async function removeElectricityBill(billId) {
+    try {
+      const data = await apiRequest(`/api/electricity/${billId}`, { method: "DELETE" });
+      saveFlashToast(data.message, "info");
+      window.location.reload();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  // ---------- Complaints ----------
+  function filterComplaints(statusVal) {
+    document.querySelectorAll(".comp-filter-btn").forEach((btn) => {
+      const match = btn.dataset.compFilter === statusVal;
+      btn.classList.toggle("bg-white", match);
+      btn.classList.toggle("text-slate-900", match);
+      btn.classList.toggle("shadow-sm", match);
+      btn.classList.toggle("text-slate-600", !match);
+    });
+
+    const cards = document.querySelectorAll(".complaint-card");
+    let visible = 0;
+    cards.forEach((card) => {
+      const show = statusVal === "all" || card.dataset.complaintStatus === statusVal;
+      card.classList.toggle("hidden", !show);
+      if (show) visible += 1;
+    });
+
+    const empty = document.getElementById("no-complaints-match");
+    if (empty) empty.classList.toggle("hidden", visible > 0 || cards.length === 0);
+  }
+
+  function applyStatusButtonStyle(card, newStatus) {
+    card.dataset.complaintStatus = newStatus;
+    card.querySelectorAll(".status-toggle-btn").forEach((btn) => {
+      const st = btn.dataset.statusBtn;
+      btn.className = "status-toggle-btn px-2.5 py-1 rounded-lg text-xs font-bold transition ";
+      if (st === newStatus) {
+        if (st === "Open") btn.className += "bg-rose-600 text-white shadow-sm";
+        else if (st === "In Progress") btn.className += "bg-amber-500 text-slate-950 shadow-sm";
+        else btn.className += "bg-emerald-600 text-white shadow-sm";
+      } else {
+        btn.className += "text-slate-600 hover:bg-slate-100";
+      }
+    });
+
+    // Update Open / In Progress KPI counts dynamically
+    const activeCount = Array.from(document.querySelectorAll(".complaint-card")).filter((c) => {
+      const s = c.dataset.complaintStatus;
+      return s === "Open" || s === "In Progress";
+    }).length;
+    const kpi = document.getElementById("kpi-complaints");
+    const navBadge = document.getElementById("nav-open-complaints-badge");
+    if (kpi) kpi.textContent = String(activeCount);
+    if (navBadge) {
+      navBadge.textContent = String(activeCount);
+      navBadge.className = `inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-xs font-bold ${activeCount > 0 ? "bg-rose-600 text-white" : "bg-slate-200 text-slate-600"}`;
+    }
+  }
+
+  async function updateComplaintStatus(complaintId, newStatus) {
+    const noteEl = document.getElementById(`note-input-${complaintId}`);
+    try {
+      const data = await apiRequest(`/api/complaints/${complaintId}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          status: newStatus,
+          landlord_note: noteEl ? noteEl.value : null,
+        }),
+      });
+      const card = document.querySelector(`.complaint-card[data-complaint-id="${complaintId}"]`);
+      if (card) applyStatusButtonStyle(card, data.complaint.status);
+      showToast(data.message, "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async function saveComplaintNote(complaintId) {
+    const card = document.querySelector(`.complaint-card[data-complaint-id="${complaintId}"]`);
+    const currentStatus = card ? card.dataset.complaintStatus : "Open";
+    const noteEl = document.getElementById(`note-input-${complaintId}`);
+    try {
+      await apiRequest(`/api/complaints/${complaintId}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          status: currentStatus,
+          landlord_note: noteEl ? noteEl.value : "",
+        }),
+      });
+      showToast("Landlord note saved for tenant", "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async function deleteComplaint(complaintId) {
+    try {
+      const data = await apiRequest(`/api/complaints/${complaintId}`, { method: "DELETE" });
+      saveFlashToast(data.message, "info");
+      window.location.reload();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+</script>
+{% endblock %}

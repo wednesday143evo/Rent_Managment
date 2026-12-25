@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.db
+.session_secret
+uploads/videos/*
+!uploads/videos/.gitkeep

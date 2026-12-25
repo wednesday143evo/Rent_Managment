@@ -1,0 +1,583 @@
+{% extends "base.html" %}
+
+{% block title %}Tenant Portal — RentFlow India{% endblock %}
+
+{% block body %}
+<div class="min-h-screen flex flex-col bg-slate-50">
+  <!-- Top Header -->
+  <header class="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="flex flex-wrap items-center justify-between gap-3 py-3.5">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-md shadow-emerald-600/20">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+            </svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="text-lg font-extrabold tracking-tight text-slate-900">RentFlow <span class="text-emerald-600">Tenant</span></span>
+              <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                {{ tenant.room_number }}
+              </span>
+            </div>
+            <p class="text-xs text-slate-500">Signed in as {{ tenant.full_name }} (@{{ tenant.login_id }})</p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2.5">
+          <select
+            aria-label="Billing Month"
+            onchange="window.location.href='/tenant?month=' + encodeURIComponent(this.value)"
+            class="rounded-xl border border-slate-300 bg-white pl-3 pr-8 py-2 text-sm font-semibold text-slate-700 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 outline-none cursor-pointer"
+          >
+            {% for opt in month_options %}
+            <option value="{{ opt.value }}" {% if opt.value == selected_month %}selected{% endif %}>{{ opt.label }}</option>
+            {% endfor %}
+          </select>
+
+          <a
+            href="/logout"
+            class="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 px-3 py-2 text-sm font-semibold transition"
+          >
+            <svg class="w-4 h-4 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+            </svg>
+            <span>Logout</span>
+          </a>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-8">
+    <!-- In-App Notification Banner (Automatic Pending Rent Alert) -->
+    {% if current_rent.pending_amount > 0 or pending_months %}
+    <section
+      id="in-app-rent-alert"
+      role="alert"
+      class="rounded-2xl border border-rose-200 bg-gradient-to-r from-rose-50 via-amber-50/70 to-white p-4 sm:p-5 shadow-sm"
+    >
+      <div class="flex items-start justify-between gap-4">
+        <div class="flex items-start gap-3.5">
+          <div class="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0 shadow-sm shadow-rose-600/20">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
+            </svg>
+          </div>
+          <div class="space-y-1.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-rose-100 text-rose-800 border border-rose-200">
+                In-App Notification
+              </span>
+              <h2 class="text-sm sm:text-base font-extrabold text-slate-900">
+                {% if current_rent.pending_amount > 0 %}
+                  Rent Due Alert — {{ selected_month | month_label }} ({{ current_rent.pending_amount | inr }} Pending)
+                {% else %}
+                  Pending Rent Alert — {{ total_outstanding_all_months | inr }} Outstanding from Other Month(s)
+                {% endif %}
+              </h2>
+            </div>
+
+            {% if current_rent.pending_amount > 0 %}
+            <p class="text-xs sm:text-sm text-slate-700 leading-relaxed tabular-nums">
+              Hi <strong>{{ tenant.full_name }}</strong> ({{ tenant.room_number }}), your rent for
+              <strong>{{ selected_month | month_label }}</strong> has a pending balance (Baki) of
+              <strong class="text-rose-700">{{ current_rent.pending_amount | inr }}</strong>
+              &mdash; Base Rent: <strong>{{ current_rent.base_rent | inr }}</strong>
+              + Electricity: <strong>{{ current_rent.electricity_amount | inr }}</strong>{% if current_elec %} ({{ '%g' | format(current_elec.units_used) }} units){% endif %}{% if current_rent.amount_paid > 0 %}, Paid: <strong class="text-emerald-700">{{ current_rent.amount_paid | inr }}</strong>{% endif %}.
+            </p>
+            {% else %}
+            <p class="text-xs sm:text-sm text-slate-700 leading-relaxed tabular-nums">
+              {{ selected_month | month_label }} is clear, however you still have
+              <strong class="text-rose-700">{{ total_outstanding_all_months | inr }}</strong> pending from earlier billing month(s).
+            </p>
+            {% endif %}
+
+            {% if pending_months %}
+            <div class="flex flex-wrap items-center gap-2 pt-1">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Pending Months:</span>
+              {% for pm in pending_months %}
+              <a
+                href="/tenant?month={{ pm.billing_month }}"
+                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition tabular-nums
+                  {% if pm.billing_month == selected_month %}bg-rose-600 text-white shadow-sm{% else %}bg-white border border-rose-200 text-rose-700 hover:bg-rose-50{% endif %}"
+              >
+                <span>{{ pm.billing_month | month_label }}:</span>
+                <span>{{ pm.pending_amount | inr }} Baki</span>
+              </a>
+              {% endfor %}
+            </div>
+            {% endif %}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onclick="document.getElementById('in-app-rent-alert').remove()"
+          class="text-slate-400 hover:text-slate-700 text-xl leading-none px-1"
+          aria-label="Dismiss notification"
+          title="Dismiss notification"
+        >
+          &times;
+        </button>
+      </div>
+    </section>
+    {% else %}
+    <section
+      id="in-app-rent-alert"
+      class="rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 flex items-center justify-between gap-3"
+    >
+      <div class="flex items-center gap-2.5 text-xs sm:text-sm text-emerald-900">
+        <span class="px-2 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-200">
+          In-App Notification
+        </span>
+        <span class="font-semibold">All rent and electricity dues are Clear — no pending balance!</span>
+      </div>
+    </section>
+    {% endif %}
+
+    <!-- Top Status & Breakdown Grid -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- Rent Status + Breakdown Card -->
+      <div class="lg:col-span-8 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6">
+        <div class="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-slate-200">
+          <div>
+            <p class="text-xs font-bold uppercase tracking-wider text-slate-400">Monthly Rent Statement</p>
+            <h1 class="text-xl sm:text-2xl font-extrabold text-slate-900 mt-0.5">{{ selected_month | month_label }}</h1>
+          </div>
+
+          {% if current_rent.status == 'Paid' %}
+          <span class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-sm font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">
+            <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+            Paid (Clear)
+          </span>
+          {% else %}
+          <span class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-sm font-extrabold bg-rose-50 text-rose-700 border border-rose-200">
+            <span class="w-2 h-2 rounded-full bg-rose-500"></span>
+            Pending (Baki): {{ current_rent.pending_amount | inr }}
+          </span>
+          {% endif %}
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-5">
+          <!-- Itemized Breakdown -->
+          <div class="space-y-3 tabular-nums">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500">Bill Breakdown</h2>
+            <div class="flex items-center justify-between text-sm">
+              <span class="text-slate-600">Monthly Base Rent</span>
+              <span class="font-bold text-slate-900">{{ current_rent.base_rent | inr }}</span>
+            </div>
+            <div class="flex items-center justify-between text-sm">
+              <span class="text-slate-600">Electricity Charges</span>
+              <span class="font-bold text-amber-700">+ {{ current_rent.electricity_amount | inr }}</span>
+            </div>
+
+            {% if current_elec %}
+            <div class="rounded-xl bg-amber-50/70 border border-amber-200/80 p-3 text-xs text-amber-900 space-y-1">
+              <div class="font-bold flex items-center gap-1.5">
+                <svg class="w-3.5 h-3.5 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                </svg>
+                Meter Reading Breakdown
+              </div>
+              <div class="flex justify-between">
+                <span>Previous &rarr; Current:</span>
+                <span class="font-mono font-semibold">{{ '%g' | format(current_elec.previous_reading) }} &rarr; {{ '%g' | format(current_elec.current_reading) }}</span>
+              </div>
+              <div class="flex justify-between">
+                <span>Units Consumed &times; Rate:</span>
+                <span class="font-semibold">{{ '%g' | format(current_elec.units_used) }} units &times; {{ current_elec.rate_per_unit | inr }}/unit</span>
+              </div>
+            </div>
+            {% else %}
+            <p class="text-xs text-slate-400">Electricity meter reading has not been added for this month yet.</p>
+            {% endif %}
+
+            <div class="pt-3 border-t border-slate-200 flex items-center justify-between text-base font-extrabold text-slate-900">
+              <span>Total Monthly Due</span>
+              <span>{{ current_rent.total_due | inr }}</span>
+            </div>
+          </div>
+
+          <!-- Payment Summary Box -->
+          <div class="rounded-2xl bg-slate-900 text-white p-5 flex flex-col justify-between space-y-4 tabular-nums">
+            <div class="space-y-2.5">
+              <div class="flex items-center justify-between text-xs text-slate-300">
+                <span>Total Due</span>
+                <span class="font-semibold text-white">{{ current_rent.total_due | inr }}</span>
+              </div>
+              <div class="flex items-center justify-between text-xs text-slate-300">
+                <span>Paid So Far</span>
+                <span class="font-bold text-emerald-400">{{ current_rent.amount_paid | inr }}</span>
+              </div>
+              <div class="pt-2.5 border-t border-slate-700/80">
+                <span class="text-[11px] uppercase tracking-wider text-slate-400 block">Pending Balance (Baki)</span>
+                <span class="text-3xl font-extrabold {% if current_rent.pending_amount > 0 %}text-rose-400{% else %}text-emerald-400{% endif %}">
+                  {{ current_rent.pending_amount | inr }}
+                </span>
+              </div>
+            </div>
+
+            {% if total_outstanding_all_months > current_rent.pending_amount %}
+            <div class="rounded-xl bg-rose-500/20 border border-rose-400/30 px-3 py-2 text-xs text-rose-200">
+              Total Baki across all months: <strong>{{ total_outstanding_all_months | inr }}</strong>
+            </div>
+            {% elif current_rent.last_payment_date %}
+            <div class="text-xs text-slate-400">
+              Last payment recorded: {{ current_rent.last_payment_date.strftime('%d %b %Y') }}
+            </div>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+
+      <!-- Profile Card -->
+      <div class="lg:col-span-4 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 flex flex-col justify-between">
+        <div>
+          <div class="flex items-center gap-3 mb-4">
+            <div class="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-700 font-extrabold text-lg flex items-center justify-center border border-indigo-100">
+              {{ tenant.full_name[:2] | upper }}
+            </div>
+            <div>
+              <h2 class="text-base font-extrabold text-slate-900">{{ tenant.full_name }}</h2>
+              <p class="text-xs font-semibold text-indigo-600">{{ tenant.room_number }}</p>
+            </div>
+          </div>
+
+          <dl class="space-y-3 text-sm pt-2 border-t border-slate-100">
+            <div class="flex justify-between">
+              <dt class="text-slate-500">Phone</dt>
+              <dd class="font-semibold text-slate-800">{{ tenant.phone }}</dd>
+            </div>
+            <div class="flex justify-between">
+              <dt class="text-slate-500">Join Date</dt>
+              <dd class="font-semibold text-slate-800">{{ tenant.join_date.strftime('%d %b %Y') }}</dd>
+            </div>
+            <div class="flex justify-between tabular-nums">
+              <dt class="text-slate-500">Base Rent</dt>
+              <dd class="font-bold text-slate-900">{{ tenant.monthly_base_rent | inr }}/mo</dd>
+            </div>
+            <div class="flex justify-between tabular-nums">
+              <dt class="text-slate-500">Security Deposit</dt>
+              <dd class="font-bold text-emerald-700">{{ tenant.security_deposit | inr }}</dd>
+            </div>
+            <div class="flex justify-between">
+              <dt class="text-slate-500">Portal Login ID</dt>
+              <dd class="font-mono text-xs font-bold bg-slate-100 px-2 py-0.5 rounded text-slate-700">{{ tenant.login_id }}</dd>
+            </div>
+          </dl>
+        </div>
+
+        <a
+          href="#submit-complaint-section"
+          class="mt-5 w-full rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold py-2.5 px-4 text-center transition"
+        >
+          Report Maintenance Issue
+        </a>
+      </div>
+    </section>
+
+    <!-- Submit Complaint with Video Upload + My Complaints -->
+    <section id="submit-complaint-section" class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- Submit Form -->
+      <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6">
+        <div class="mb-4">
+          <h2 class="text-lg font-extrabold text-slate-900">Submit Issue / Complaint</h2>
+          <p class="text-xs text-slate-500">Describe the problem and attach a short video (.mp4, .mov, .webm) so your landlord can inspect it quickly.</p>
+        </div>
+
+        <form id="complaint-form" onsubmit="submitComplaint(event)" class="space-y-4">
+          <div>
+            <label for="c-title" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Issue Title *</label>
+            <input
+              type="text"
+              id="c-title"
+              name="title"
+              required
+              minlength="3"
+              placeholder="e.g. Bathroom pipe leaking"
+              class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none"
+            />
+          </div>
+
+          <div>
+            <label for="c-urgency" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Urgency Level *</label>
+            <select
+              id="c-urgency"
+              name="urgency"
+              class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold focus:border-indigo-500 outline-none"
+            >
+              <option value="Low">Low — Routine maintenance</option>
+              <option value="Medium" selected>Medium — Needs attention soon</option>
+              <option value="High">High — Affecting daily use</option>
+              <option value="Urgent">Urgent — Water leak / electrical hazard</option>
+            </select>
+          </div>
+
+          <div>
+            <label for="c-desc" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Description *</label>
+            <textarea
+              id="c-desc"
+              name="description"
+              rows="3"
+              required
+              minlength="5"
+              placeholder="Explain where the issue is and when it started..."
+              class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none"
+            ></textarea>
+          </div>
+
+          <!-- Video Upload Dropzone -->
+          <div>
+            <label class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+              Attach Video (Optional &bull; .mp4, .mov, .webm &bull; Max 50 MB)
+            </label>
+            <label
+              for="c-video"
+              class="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 hover:border-indigo-400 bg-slate-50/70 hover:bg-indigo-50/30 p-5 cursor-pointer transition text-center"
+            >
+              <svg class="w-8 h-8 text-indigo-500 mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+              </svg>
+              <span class="text-xs font-bold text-slate-700" id="video-file-label">Click to select or record a video</span>
+              <span class="text-[11px] text-slate-400 mt-0.5">MP4, MOV, or WebM up to 50 MB</span>
+              <input
+                type="file"
+                id="c-video"
+                name="video"
+                accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm"
+                onchange="previewSelectedVideo(this)"
+                class="hidden"
+              />
+            </label>
+
+            <div id="video-preview-box" class="hidden mt-3 rounded-xl overflow-hidden border border-slate-200 bg-slate-950">
+              <video id="video-preview-el" controls class="w-full max-h-48"></video>
+              <div class="px-3 py-1.5 bg-slate-900 text-xs text-slate-300 flex items-center justify-between">
+                <span id="video-preview-meta" class="truncate"></span>
+                <button type="button" onclick="clearSelectedVideo()" class="text-rose-400 hover:text-rose-300 font-bold ml-2">Remove</button>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            id="complaint-submit-btn"
+            class="w-full rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-bold py-2.5 px-4 shadow-sm transition flex items-center justify-center gap-2"
+          >
+            <span>Submit Complaint</span>
+          </button>
+        </form>
+      </div>
+
+      <!-- My Complaints List -->
+      <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6">
+        <div class="flex items-center justify-between mb-4">
+          <div>
+            <h2 class="text-lg font-extrabold text-slate-900">My Reported Complaints</h2>
+            <p class="text-xs text-slate-500">Track live status updates and notes from your landlord</p>
+          </div>
+          <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700">
+            {{ complaints | length }} Total
+          </span>
+        </div>
+
+        {% if complaints %}
+        <div class="space-y-4 max-h-[650px] overflow-y-auto pr-1">
+          {% for c in complaints %}
+          <article class="rounded-2xl border border-slate-200 bg-slate-50/50 p-4 space-y-3">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 class="text-sm sm:text-base font-extrabold text-slate-900">{{ c.title }}</h3>
+                <p class="text-[11px] text-slate-400 mt-0.5">{{ c.created_at.strftime('%d %b %Y, %I:%M %p') }}</p>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border
+                  {% if c.urgency == 'Urgent' %}bg-rose-100 text-rose-800 border-rose-300
+                  {% elif c.urgency == 'High' %}bg-orange-100 text-orange-800 border-orange-300
+                  {% elif c.urgency == 'Medium' %}bg-amber-100 text-amber-800 border-amber-300
+                  {% else %}bg-slate-100 text-slate-700 border-slate-200{% endif %}">
+                  {{ c.urgency }}
+                </span>
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold
+                  {% if c.status == 'Resolved' %}bg-emerald-600 text-white
+                  {% elif c.status == 'In Progress' %}bg-amber-500 text-slate-950
+                  {% else %}bg-rose-600 text-white{% endif %}">
+                  {{ c.status }}
+                </span>
+              </div>
+            </div>
+
+            <p class="text-sm text-slate-700 whitespace-pre-line">{{ c.description }}</p>
+
+            {% if c.landlord_note %}
+            <div class="rounded-xl bg-indigo-50 border border-indigo-200 px-3.5 py-2.5 text-xs text-indigo-900">
+              <span class="font-bold">Landlord Update:</span> {{ c.landlord_note }}
+            </div>
+            {% endif %}
+
+            {% if c.video_filename %}
+            <div class="rounded-xl overflow-hidden border border-slate-200 bg-slate-950">
+              <video controls preload="metadata" class="w-full max-h-60 bg-black">
+                <source src="/uploads/videos/{{ c.video_filename }}" type="{{ c.video_mime_type or 'video/mp4' }}" />
+              </video>
+            </div>
+            {% endif %}
+          </article>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="py-12 text-center border border-dashed border-slate-200 rounded-xl bg-slate-50/50">
+          <p class="text-sm font-semibold text-slate-600">No complaints submitted yet</p>
+          <p class="text-xs text-slate-400 mt-1">If you face any water, electrical, or room issue, submit it using the form on the left.</p>
+        </div>
+        {% endif %}
+      </div>
+    </section>
+
+    <!-- Rent History & Payment Receipts -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-200">
+          <h2 class="text-base font-extrabold text-slate-900">Monthly Rent History</h2>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="min-w-full text-xs sm:text-sm divide-y divide-slate-100">
+            <thead class="bg-slate-50 text-xs font-bold uppercase text-slate-500">
+              <tr>
+                <th class="px-4 py-3 text-left">Month</th>
+                <th class="px-4 py-3 text-right">Base</th>
+                <th class="px-4 py-3 text-right">Electricity</th>
+                <th class="px-4 py-3 text-right">Total Due</th>
+                <th class="px-4 py-3 text-right">Paid</th>
+                <th class="px-4 py-3 text-center">Status</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 tabular-nums">
+              {% for r in all_rents %}
+              <tr class="{% if r.billing_month == selected_month %}bg-indigo-50/40{% endif %}">
+                <td class="px-4 py-3 font-semibold text-slate-900">{{ r.billing_month | month_label }}</td>
+                <td class="px-4 py-3 text-right">{{ r.base_rent | inr }}</td>
+                <td class="px-4 py-3 text-right text-amber-700">{{ r.electricity_amount | inr }}</td>
+                <td class="px-4 py-3 text-right font-bold">{{ r.total_due | inr }}</td>
+                <td class="px-4 py-3 text-right text-emerald-700 font-semibold">{{ r.amount_paid | inr }}</td>
+                <td class="px-4 py-3 text-center">
+                  {% if r.status == 'Paid' %}
+                  <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Paid (Clear)</span>
+                  {% else %}
+                  <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">Pending ({{ r.pending_amount | inr }})</span>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-200">
+          <h2 class="text-base font-extrabold text-slate-900">Recent Payment Receipts</h2>
+        </div>
+        <div class="p-4 space-y-2.5 max-h-72 overflow-y-auto">
+          {% if payments %}
+            {% for p in payments %}
+            <div class="rounded-xl border border-slate-100 bg-slate-50/60 px-3.5 py-2.5 flex items-center justify-between text-xs">
+              <div>
+                <div class="font-bold text-slate-900 tabular-nums">{{ p.amount | inr }} <span class="ml-1 px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600 font-semibold">{{ p.payment_mode }}</span></div>
+                <div class="text-slate-500 mt-0.5">{{ p.billing_month | month_label }}{% if p.note %} &bull; {{ p.note }}{% endif %}</div>
+              </div>
+              <span class="text-slate-500 font-medium">{{ p.payment_date.strftime('%d %b %Y') }}</span>
+            </div>
+            {% endfor %}
+          {% else %}
+          <p class="text-xs text-slate-400 py-6 text-center">No payments recorded yet.</p>
+          {% endif %}
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
+  const ALLOWED_VIDEO_EXTS = [".mp4", ".mov", ".webm"];
+  let previewObjectUrl = null;
+
+  function previewSelectedVideo(input) {
+    const file = input.files && input.files[0];
+    if (!file) {
+      clearSelectedVideo();
+      return;
+    }
+
+    const lower = file.name.toLowerCase();
+    const validExt = ALLOWED_VIDEO_EXTS.some((ext) => lower.endsWith(ext));
+    if (!validExt) {
+      showToast("Only .mp4, .mov, or .webm video files are allowed.", "error");
+      clearSelectedVideo();
+      return;
+    }
+    if (file.size > MAX_VIDEO_BYTES) {
+      showToast("Video file is larger than 50 MB. Please choose a smaller clip.", "error");
+      clearSelectedVideo();
+      return;
+    }
+
+    if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
+    previewObjectUrl = URL.createObjectURL(file);
+
+    const videoEl = document.getElementById("video-preview-el");
+    videoEl.src = previewObjectUrl;
+    document.getElementById("video-preview-meta").textContent = `${file.name} (${(file.size / (1024 * 1024)).toFixed(2)} MB)`;
+    document.getElementById("video-file-label").textContent = file.name;
+    document.getElementById("video-preview-box").classList.remove("hidden");
+  }
+
+  function clearSelectedVideo() {
+    const input = document.getElementById("c-video");
+    input.value = "";
+    if (previewObjectUrl) {
+      URL.revokeObjectURL(previewObjectUrl);
+      previewObjectUrl = null;
+    }
+    document.getElementById("video-preview-el").removeAttribute("src");
+    document.getElementById("video-preview-box").classList.add("hidden");
+    document.getElementById("video-file-label").textContent = "Click to select or record a video";
+  }
+
+  async function submitComplaint(event) {
+    event.preventDefault();
+    const btn = document.getElementById("complaint-submit-btn");
+    const form = document.getElementById("complaint-form");
+    const formData = new FormData(form);
+
+    btn.disabled = true;
+    btn.textContent = "Submitting...";
+
+    try {
+      const res = await fetch("/api/tenant/complaints", {
+        method: "POST",
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        if (res.status === 401) {
+          window.location.href = "/login?role=tenant";
+          return;
+        }
+        throw new Error(data.detail || "Failed to submit complaint");
+      }
+      saveFlashToast(data.message || "Complaint submitted successfully!", "success");
+      window.location.reload();
+    } catch (err) {
+      showToast(err.message, "error");
+      btn.disabled = false;
+      btn.textContent = "Submit Complaint";
+    }
+  }
+</script>
+{% endblock %}
