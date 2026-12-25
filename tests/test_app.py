@@ -641,7 +641,7 @@ def test_payment_transactions_utr_screenshots_filters_and_receipts(client: TestC
 
 
 def test_upi_app_chooser_qr_settings_and_deep_links(client: TestClient):
-    """Verify Direct UPI App deep links, fallback app links, Copy UPI ID, and Landlord static QR upload."""
+    """Verify sanitized UPI deep links, pure-white 260px QR display, Download QR, and lossless QR upload."""
     import html
     from urllib.parse import unquote
 
@@ -651,6 +651,10 @@ def test_upi_app_chooser_qr_settings_and_deep_links(client: TestClient):
     portal_html = html.unescape(raw_html)
     assert "Pay via UPI App" in portal_html
     assert "Copy UPI ID" in portal_html
+    assert "Download QR" in portal_html
+    assert "For amounts over ₹2,000, scan directly using another phone's camera" in portal_html
+    assert "bg-white p-4 rounded-lg shadow-sm" in portal_html
+    assert "width: 260px; height: 260px; object-fit: contain;" in portal_html
     assert "rajesh.rent@okicici" in portal_html
     assert "GPay" in portal_html
     assert "PhonePe" in portal_html
@@ -658,15 +662,15 @@ def test_upi_app_chooser_qr_settings_and_deep_links(client: TestClient):
     assert "<svg" in portal_html  # Auto-generated QR SVG before landlord uploads a static image
 
     expected_upi = (
-        "upi://pay?pa=rajesh.rent%40okicici&pn=Rajesh%20Kumar&am=6450.00&cu=INR&tn=Rent-Flat%20102"
+        "upi://pay?pa=rajesh.rent@okicici&pn=Rajesh%20Kumar&am=6450.00&cu=INR&tn=RentFlat102"
     )
     assert expected_upi in portal_html
-    assert "tez://upi/pay?pa=rajesh.rent%40okicici" in portal_html
-    assert "phonepe://pay?pa=rajesh.rent%40okicici" in portal_html
-    assert "paytmmp://pay?pa=rajesh.rent%40okicici" in portal_html
+    assert "tez://upi/pay?pa=rajesh.rent@okicici" in portal_html
+    assert "phonepe://pay?pa=rajesh.rent@okicici" in portal_html
+    assert "paytmmp://pay?pa=rajesh.rent@okicici" in portal_html
     assert "Submit 12-Digit UTR / Screenshot" in portal_html
 
-    # 2. Landlord updates UPI ID, Account Holder Name, and uploads static QR Code PNG
+    # 2. Landlord updates UPI ID (with spaces), Account Name (with '&'), and uploads high-res QR PNG
     login_landlord(client)
     bad_upi = client.post(
         "/api/landlord/upi-settings",
@@ -674,12 +678,12 @@ def test_upi_app_chooser_qr_settings_and_deep_links(client: TestClient):
     )
     assert bad_upi.status_code == 400
 
-    fake_qr_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + (b"\x01" * 32)
+    fake_qr_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + (b"\x01\x02\x03\x04" * 256)
     upd_upi = client.post(
         "/api/landlord/upi-settings",
         data={
-            "upi_id": "sharma.properties@ybl",
-            "upi_account_name": "Sharma Residency",
+            "upi_id": "  sharma.properties@ybl  ",
+            "upi_account_name": "Sharma & Sons Residency",
             "remove_qr": "false",
         },
         files={"qr_image": ("static_qr.png", fake_qr_png, "image/png")},
@@ -688,19 +692,27 @@ def test_upi_app_chooser_qr_settings_and_deep_links(client: TestClient):
     qr_url = upd_upi.json()["qr_url"]
     assert qr_url.startswith("/uploads/qr/")
 
-    # Unauthenticated cannot fetch QR; authenticated tenant CAN fetch QR and sees updated deep link
+    # Unauthenticated cannot fetch QR; authenticated tenant gets exact lossless QR bytes & download header
     client.get("/logout", follow_redirects=False)
     assert client.get(qr_url).status_code == 401
 
     login_tenant(client, "flat102", "tenant123")
-    assert client.get(qr_url).status_code == 200
+    qr_resp = client.get(qr_url)
+    assert qr_resp.status_code == 200
+    assert qr_resp.content == fake_qr_png
+
+    qr_dl = client.get(f"{qr_url}?download=1")
+    assert qr_dl.status_code == 200
+    assert "attachment;" in qr_dl.headers.get("content-disposition", "")
+
     updated_portal = html.unescape(client.get("/tenant").text)
     assert qr_url in updated_portal
+    assert "width: 260px; height: 260px; object-fit: contain;" in updated_portal
     assert (
-        "upi://pay?pa=sharma.properties%40ybl&pn=Sharma%20Residency&am=6450.00&cu=INR&tn=Rent-Flat%20102"
+        "upi://pay?pa=sharma.properties@ybl&pn=Sharma%20%26%20Sons%20Residency&am=6450.00&cu=INR&tn=RentFlat102"
         in updated_portal
     )
-    assert unquote("Sharma%20Residency") == "Sharma Residency"
+    assert unquote("Sharma%20%26%20Sons%20Residency") == "Sharma & Sons Residency"
 
 
 def test_advance_rent_payment_wallet_credit_and_auto_adjustment(client: TestClient):

@@ -77,7 +77,7 @@ SCREENSHOT_MIME_BY_EXT = {
     ".webp": "image/webp",
 }
 MAX_SCREENSHOT_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
-MAX_QR_SIZE_BYTES = 5 * 1024 * 1024  # 5 MB
+MAX_QR_SIZE_BYTES = 15 * 1024 * 1024  # 15 MB (preserve high-res QR uploads losslessly)
 ALLOWED_URGENCIES = {"Low", "Medium", "High", "Urgent"}
 ALLOWED_COMPLAINT_STATUSES = {"Open", "In Progress", "Resolved"}
 ALLOWED_PAYMENT_MODES = {"UPI", "Cash", "Bank Transfer", "Adjustment"}
@@ -190,15 +190,42 @@ def build_whatsapp_reminder_url(
     return f"https://wa.me/{wa_phone}?text={encoded_text}"
 
 
+def sanitize_upi_note(room_number: str) -> str:
+    """Return a short alphanumeric UPI transaction note without spaces or special chars (e.g. RentRoom101)."""
+    alnum_room = re.sub(r"[^A-Za-z0-9]", "", room_number or "")
+    return f"Rent{alnum_room}"[:35] or "RentPayment"
+
+
+def build_sanitized_upi_query(
+    upi_id: str,
+    account_name: str,
+    amount: float,
+    room_number: str,
+) -> tuple[str, str, str, str, str]:
+    """Sanitize and URL-encode all UPI intent parameters cleanly without ₹, commas, or raw spaces."""
+    pa_clean = re.sub(r"\s+", "", (upi_id or "").strip())
+    pn_clean = re.sub(r"\s+", " ", (account_name or "Landlord").strip())
+    am_clean = f"{round(max(0.0, float(amount)), 2):.2f}"
+    note_clean = sanitize_upi_note(room_number)
+    query_params = (
+        f"pa={quote(pa_clean, safe='@._-')}"
+        f"&pn={quote(pn_clean, safe='')}"
+        f"&am={am_clean}"
+        f"&cu=INR"
+        f"&tn={quote(note_clean, safe='')}"
+    )
+    return pa_clean, pn_clean, am_clean, note_clean, query_params
+
+
 def render_qr_svg(data: str) -> Optional[str]:
-    """Generate a lightweight inline SVG QR code for a UPI deep link."""
+    """Generate a high-contrast inline SVG QR code with a full 4-module white quiet zone."""
     if qrcode is None or not data:
         return None
     qr = qrcode.QRCode(
         version=None,
         error_correction=qrcode.constants.ERROR_CORRECT_M,
         box_size=1,
-        border=2,
+        border=4,
     )
     qr.add_data(data)
     qr.make(fit=True)
@@ -212,10 +239,11 @@ def render_qr_svg(data: str) -> Optional[str]:
     d_attr = "".join(paths)
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}" '
-        f'class="w-44 h-44 mx-auto rounded-lg" shape-rendering="crispEdges" role="img" '
+        f'style="width: 260px; height: 260px; object-fit: contain;" '
+        f'class="mx-auto block" shape-rendering="crispEdges" role="img" '
         f'aria-label="Scan UPI QR Code">'
         f'<rect width="{size}" height="{size}" fill="#ffffff"/>'
-        f'<path d="{d_attr}" fill="#0f172a"/>'
+        f'<path d="{d_attr}" fill="#000000"/>'
         f"</svg>"
     )
 
@@ -225,17 +253,16 @@ def build_upi_payment_data(
     tenant: Tenant,
     rent: RentRecord,
 ) -> dict:
-    """Build URL-encoded UPI deep links (generic + GPay/PhonePe/Paytm) and QR fallback."""
-    upi_id = (landlord.upi_id or "").strip() if landlord else ""
+    """Build sanitized, URL-encoded UPI deep links (generic + GPay/PhonePe/Paytm) and QR fallback."""
+    upi_id = re.sub(r"\s+", "", (landlord.upi_id or "").strip()) if landlord else ""
     account_name = (
-        (landlord.upi_account_name or landlord.full_name or "Landlord").strip()
+        re.sub(r"\s+", " ", (landlord.upi_account_name or landlord.full_name or "Landlord").strip())
         if landlord
         else "Landlord"
     )
     static_qr_url = f"/{landlord.upi_qr_path}" if landlord and landlord.upi_qr_path else None
     payable_amount = round(rent.pending_amount if rent.pending_amount > 0 else rent.total_due, 2)
-    am_str = f"{payable_amount:.2f}"
-    note_str = f"Rent-{tenant.room_number}"
+    note_str = sanitize_upi_note(tenant.room_number)
 
     if not upi_id:
         return {
@@ -253,21 +280,17 @@ def build_upi_payment_data(
             "generated_qr_svg": None,
         }
 
-    query_params = (
-        f"pa={quote(upi_id, safe='')}"
-        f"&pn={quote(account_name, safe='')}"
-        f"&am={quote(am_str, safe='')}"
-        f"&cu=INR"
-        f"&tn={quote(note_str, safe='')}"
+    pa_clean, pn_clean, _, note_clean, query_params = build_sanitized_upi_query(
+        upi_id, account_name, payable_amount, tenant.room_number
     )
     generic_url = f"upi://pay?{query_params}"
     return {
         "configured": True,
-        "upi_id": upi_id,
-        "account_name": account_name,
+        "upi_id": pa_clean,
+        "account_name": pn_clean,
         "payable_amount": payable_amount,
         "payable_amount_inr": format_inr(payable_amount),
-        "note": note_str,
+        "note": note_clean,
         "generic_url": generic_url,
         "gpay_url": f"tez://upi/pay?{query_params}",
         "phonepe_url": f"phonepe://pay?{query_params}",
@@ -2100,12 +2123,8 @@ def dynamic_tenant_upi_qr(
     else:
         pay_amt = round(amount, 2)
 
-    query_params = (
-        f"pa={quote(upi_id, safe='')}"
-        f"&pn={quote(account_name, safe='')}"
-        f"&am={quote(f'{pay_amt:.2f}', safe='')}"
-        f"&cu=INR"
-        f"&tn={quote(f'Rent-{tenant.room_number}', safe='')}"
+    _, _, _, _, query_params = build_sanitized_upi_query(
+        upi_id, account_name, pay_amt, tenant.room_number
     )
     svg = render_qr_svg(f"upi://pay?{query_params}")
     if not svg:
@@ -2379,8 +2398,9 @@ async def update_landlord_upi_settings(
 def view_landlord_qr_image(
     filename: str,
     request: Request,
+    download: int = 0,
 ):
-    """Serve Landlord's uploaded static UPI QR code image to authenticated users."""
+    """Serve Landlord's uploaded static UPI QR code image verbatim at full quality to authenticated users."""
     user = get_session_user(request)
     if not user or user["role"] not in {"landlord", "tenant"}:
         raise HTTPException(status_code=401, detail="Authentication required to view QR code")
@@ -2394,10 +2414,13 @@ def view_landlord_qr_image(
         raise HTTPException(status_code=404, detail="QR image not found")
 
     media_type = SCREENSHOT_MIME_BY_EXT.get(file_path.suffix.lower(), "application/octet-stream")
+    headers = {"X-Content-Type-Options": "nosniff"}
+    if download:
+        headers["Content-Disposition"] = f'attachment; filename="Landlord-UPI-QR{file_path.suffix.lower()}"'
     return FileResponse(
         path=file_path,
         media_type=media_type,
-        headers={"X-Content-Type-Options": "nosniff"},
+        headers=headers,
     )
 
 
