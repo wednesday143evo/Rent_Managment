@@ -43,20 +43,36 @@ class Base(DeclarativeBase):
 
 
 def ensure_sqlite_schema_updates() -> None:
-    """Safely add newly introduced nullable columns on existing SQLite databases."""
+    """Safely add newly introduced columns on existing SQLite databases."""
     if not IS_SQLITE:
         return
     with engine.begin() as conn:
-        cols = {
+        landlord_cols = {
             row[1]
             for row in conn.execute(text("PRAGMA table_info(landlords)")).fetchall()
         }
-        if "upi_id" not in cols:
+        if "upi_id" not in landlord_cols:
             conn.execute(text("ALTER TABLE landlords ADD COLUMN upi_id VARCHAR(120)"))
-        if "upi_account_name" not in cols:
+        if "upi_account_name" not in landlord_cols:
             conn.execute(text("ALTER TABLE landlords ADD COLUMN upi_account_name VARCHAR(120)"))
-        if "upi_qr_path" not in cols:
+        if "upi_qr_path" not in landlord_cols:
             conn.execute(text("ALTER TABLE landlords ADD COLUMN upi_qr_path VARCHAR(255)"))
+
+        tenant_cols = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(tenants)")).fetchall()
+        }
+        if "advance_balance" not in tenant_cols:
+            conn.execute(text("ALTER TABLE tenants ADD COLUMN advance_balance FLOAT NOT NULL DEFAULT 0.0"))
+
+        txn_cols = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(transactions)")).fetchall()
+        }
+        if "payment_type" not in txn_cols:
+            conn.execute(text("ALTER TABLE transactions ADD COLUMN payment_type VARCHAR(30) NOT NULL DEFAULT 'Monthly Rent'"))
+        if "advance_credited_amount" not in txn_cols:
+            conn.execute(text("ALTER TABLE transactions ADD COLUMN advance_credited_amount FLOAT NOT NULL DEFAULT 0.0"))
 
 
 def get_db() -> Generator[Session, None, None]:

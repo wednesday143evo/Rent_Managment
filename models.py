@@ -62,6 +62,7 @@ class Tenant(Base):
     join_date: Mapped[date] = mapped_column(Date, nullable=False)
     login_id: Mapped[str] = mapped_column(String(80), unique=True, nullable=False, index=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    advance_balance: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
@@ -206,6 +207,8 @@ class Transaction(Base):
     utr_number: Mapped[Optional[str]] = mapped_column(String(30), nullable=True, index=True)
     screenshot_path: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     payment_mode: Mapped[str] = mapped_column(String(30), nullable=False, default="UPI")
+    payment_type: Mapped[str] = mapped_column(String(30), nullable=False, default="Monthly Rent")
+    advance_credited_amount: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     payment_date: Mapped[date] = mapped_column(Date, nullable=False)
     payment_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     status: Mapped[str] = mapped_column(

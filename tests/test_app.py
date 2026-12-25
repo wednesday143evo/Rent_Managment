@@ -703,5 +703,124 @@ def test_upi_app_chooser_qr_settings_and_deep_links(client: TestClient):
     assert unquote("Sharma%20Residency") == "Sharma Residency"
 
 
+def test_advance_rent_payment_wallet_credit_and_auto_adjustment(client: TestClient):
+    """Verify Combined/Advance payments credit advance_balance and auto-adjust future rent & electricity bills."""
+    month = main.current_month_str()
+    next_month = main.shift_month(month, 1)
+    month_after = main.shift_month(month, 2)
+
+    # 1. Tenant Priya (flat102) has ₹6,450 pending in current month.
+    # She checks dynamic QR for custom ₹20,000 and submits Combined payment proof.
+    login_tenant(client, "flat102", "tenant123")
+    qr_svg_res = client.get("/api/tenant/upi-qr.svg?amount=20000")
+    assert qr_svg_res.status_code == 200
+    assert "<svg" in qr_svg_res.text
+
+    portal_before = client.get(f"/tenant?month={month}").text
+    assert "Advance Balance: ₹0" in portal_before
+    assert "+1 Mo Advance" in portal_before
+
+    sub = client.post(
+        "/api/tenant/payments",
+        data={
+            "billing_month": month,
+            "amount_paid": "20000",
+            "utr_number": "112233445566",
+            "payment_mode": "UPI",
+        },
+    )
+    assert sub.status_code == 201
+    assert sub.json()["transaction"]["payment_type"] == "Combined"
+    txn_id = sub.json()["transaction"]["id"]
+
+    # 2. Landlord approves ₹20,000 -> clears ₹6,450 due and credits ₹13,550 to advance_balance
+    login_landlord(client)
+    app_res = client.patch(
+        f"/api/transactions/{txn_id}/status",
+        json={"status": "Approved/Paid"},
+    )
+    assert app_res.status_code == 200
+    app_data = app_res.json()
+    assert app_data["rent_status"] == "Paid"
+    assert app_data["pending_amount"] == 0.0
+    assert app_data["transaction"]["payment_type"] == "Combined"
+    assert app_data["transaction"]["advance_credited_amount"] == 13550.0
+    assert app_data["advance_balance"] == 13550.0
+
+    # Dashboard shows Advance Balance badge
+    dash_curr = client.get(f"/landlord?month={month}").text
+    assert "Advance Balance: ₹13,550" in dash_curr
+
+    # 3. Landlord opens next month -> Base Rent ₹12,500 auto-adjusted from ₹13,550 -> Paid (From Advance), ₹1,050 left!
+    dash_next = client.get(f"/landlord?month={next_month}").text
+    assert "Paid (From Advance)" in dash_next
+    assert "Advance Balance: ₹1,050" in dash_next
+
+    # 4. Landlord adds ₹1,500 Electricity Bill for Priya in next_month -> uses remaining ₹1,050, ₹450 Pending!
+    db = main.SessionLocal()
+    try:
+        priya = db.query(main.Tenant).filter(main.Tenant.login_id == "flat102").first()
+        priya_id = priya.id
+    finally:
+        db.close()
+
+    elec = client.post(
+        "/api/electricity",
+        json={
+            "tenant_id": priya_id,
+            "billing_month": next_month,
+            "previous_reading": 975,
+            "current_reading": 1125,
+            "rate_per_unit": 10,
+        },
+    )
+    assert elec.status_code == 200
+    elec_data = elec.json()
+    assert elec_data["advance_deducted"] == 1050.0
+    assert elec_data["advance_balance"] == 0.0
+    assert elec_data["rent"]["total_due"] == 14000.0
+    assert elec_data["rent"]["amount_paid"] == 13550.0
+    assert elec_data["rent"]["pending_amount"] == 450.0
+    assert elec_data["rent"]["status"] == "Pending"
+
+    # 5. Pure Advance Rent when current month is clear -> month_after auto-marked Paid (From Advance)
+    clear_next = client.post(
+        f"/api/rent/{priya_id}/payment",
+        json={"billing_month": next_month, "action": "mark_paid"},
+    )
+    assert clear_next.status_code == 200
+
+    # Pure Advance payment of ₹12,500 via Landlord manual payment -> credited to wallet
+    adv_pay = client.post(
+        f"/api/rent/{priya_id}/payment",
+        json={
+            "billing_month": next_month,
+            "action": "add_payment",
+            "amount": 12500,
+            "payment_mode": "UPI",
+            "utr_number": "778899001122",
+        },
+    )
+    assert adv_pay.status_code == 200
+
+    # Opening month_after automatically pays ₹12,500 from Advance Wallet!
+    dash_m2 = client.get(f"/landlord?month={month_after}").text
+    assert "Paid (From Advance)" in dash_m2
+
+    # Transaction History logs both Advance credit & Advance Adjustment for Landlord and Tenant
+    txns_html = client.get("/landlord/transactions?q=Flat+102").text
+    assert "Combined" in txns_html
+    assert "Advance Rent" in txns_html
+    assert "Advance Adjustment" in txns_html
+    assert "Advance Wallet" in txns_html
+
+    login_tenant(client, "flat102", "tenant123")
+    tp_html = client.get(f"/tenant?month={month_after}").text
+    assert "Paid (From Advance)" in tp_html
+    assert "Advance Adjustment" in tp_html
+    assert "Advance Balance: ₹0" in tp_html
+
+
+
 
 

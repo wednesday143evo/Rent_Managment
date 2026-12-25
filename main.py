@@ -10,7 +10,7 @@ from typing import Optional
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
@@ -277,8 +277,71 @@ def build_upi_payment_data(
     }
 
 
-def ensure_rent_record(db: Session, tenant: Tenant, billing_month: str) -> RentRecord:
-    """Fetch or create a RentRecord for (tenant, billing_month) synchronized with any ElectricityBill."""
+def auto_apply_advance_to_record(db: Session, tenant: Tenant, record: RentRecord) -> float:
+    """Deduct from tenant's advance_balance toward record's pending_amount and log transaction."""
+    record.recalculate()
+    adv = round(max(0.0, float(tenant.advance_balance or 0.0)), 2)
+    pending = record.pending_amount
+    if adv <= 0.0 or pending <= 0.0:
+        if record.status == "Pending" and record.notes == "Paid (From Advance)":
+            record.notes = None
+        return 0.0
+
+    deducted = round(min(adv, pending), 2)
+    tenant.advance_balance = round(adv - deducted, 2)
+    record.amount_paid = round(record.amount_paid + deducted, 2)
+    record.last_payment_date = date.today()
+    record.recalculate()
+
+    if record.status == "Paid":
+        record.notes = "Paid (From Advance)"
+        note = f"Paid (From Advance) — {format_inr(deducted)} auto-adjusted from Advance Balance"
+    else:
+        note = f"Auto-adjusted {format_inr(deducted)} from Advance Balance"
+        record.notes = note
+
+    db.add(
+        PaymentRecord(
+            tenant_id=tenant.id,
+            rent_record_id=record.id,
+            billing_month=record.billing_month,
+            amount=deducted,
+            payment_mode="Advance Wallet",
+            payment_date=date.today(),
+            note=note,
+        )
+    )
+    now_utc = datetime.now(timezone.utc)
+    db.add(
+        Transaction(
+            transaction_id=generate_transaction_id(),
+            tenant_id=tenant.id,
+            rent_record_id=record.id,
+            billing_month=record.billing_month,
+            base_rent_amount=record.base_rent,
+            electricity_bill_amount=record.electricity_amount,
+            amount_paid=deducted,
+            utr_number=None,
+            payment_mode="Advance Wallet",
+            payment_type="Advance Adjustment",
+            advance_credited_amount=0.0,
+            payment_date=date.today(),
+            payment_timestamp=now_utc,
+            status="Approved/Paid",
+            review_note=note,
+            reviewed_at=now_utc,
+        )
+    )
+    return deducted
+
+
+def ensure_rent_record(
+    db: Session,
+    tenant: Tenant,
+    billing_month: str,
+    apply_advance: bool = True,
+) -> RentRecord:
+    """Fetch or create a RentRecord for (tenant, billing_month) synchronized with ElectricityBill & Advance."""
     record = (
         db.query(RentRecord)
         .filter(RentRecord.tenant_id == tenant.id, RentRecord.billing_month == billing_month)
@@ -304,14 +367,16 @@ def ensure_rent_record(db: Session, tenant: Tenant, billing_month: str) -> RentR
         record.recalculate()
         db.add(record)
         db.flush()
+        if apply_advance:
+            auto_apply_advance_to_record(db, tenant, record)
     return record
 
 
 def ensure_month_ledgers(db: Session, billing_month: str) -> list[Tenant]:
-    """Ensure all active tenants have a RentRecord for `billing_month` if applicable."""
+    """Ensure all active tenants have a RentRecord for `billing_month` and apply advance wallet."""
     tenants = db.query(Tenant).order_by(Tenant.room_number.asc(), Tenant.full_name.asc()).all()
     curr_m = current_month_str()
-    created_any = False
+    changed_any = False
     for tenant in tenants:
         existing = (
             db.query(RentRecord)
@@ -321,9 +386,12 @@ def ensure_month_ledgers(db: Session, billing_month: str) -> list[Tenant]:
         if existing is None:
             join_month = tenant.join_date.strftime("%Y-%m")
             if billing_month >= join_month or billing_month == curr_m:
-                ensure_rent_record(db, tenant, billing_month)
-                created_any = True
-    if created_any:
+                ensure_rent_record(db, tenant, billing_month, apply_advance=True)
+                changed_any = True
+        elif billing_month >= curr_m and existing.pending_amount > 0 and (tenant.advance_balance or 0.0) > 0:
+            if auto_apply_advance_to_record(db, tenant, existing) > 0:
+                changed_any = True
+    if changed_any:
         db.commit()
     return tenants
 
@@ -378,6 +446,8 @@ def create_approved_transaction(
     payment_mode: str,
     payment_date: date,
     utr_number: Optional[str] = None,
+    payment_type: str = "Monthly Rent",
+    advance_credited_amount: float = 0.0,
     review_note: Optional[str] = None,
 ) -> Transaction:
     """Insert an Approved/Paid transaction snapshot synchronized with a rent record."""
@@ -392,6 +462,8 @@ def create_approved_transaction(
         amount_paid=round(amount_paid, 2),
         utr_number=utr_number,
         payment_mode=payment_mode,
+        payment_type=payment_type,
+        advance_credited_amount=round(advance_credited_amount, 2),
         payment_date=payment_date,
         payment_timestamp=now_utc,
         status="Approved/Paid",
@@ -1043,9 +1115,22 @@ def landlord_transactions_page(
     transactions = query.order_by(desc(Transaction.payment_timestamp), desc(Transaction.id)).all()
 
     approved_total = round(
-        sum(t.amount_paid for t in transactions if t.status == "Approved/Paid"), 2
+        sum(
+            t.amount_paid
+            for t in transactions
+            if t.status == "Approved/Paid" and t.payment_mode != "Advance Wallet"
+        ),
+        2,
     )
     approved_count = sum(1 for t in transactions if t.status == "Approved/Paid")
+    wallet_adjusted_total = round(
+        sum(
+            t.amount_paid
+            for t in transactions
+            if t.status == "Approved/Paid" and t.payment_mode == "Advance Wallet"
+        ),
+        2,
+    )
     pending_total = round(
         sum(t.amount_paid for t in transactions if t.status == "Pending Verification"), 2
     )
@@ -1074,6 +1159,7 @@ def landlord_transactions_page(
                 "total_count": len(transactions),
                 "approved_total_inr": format_inr(approved_total),
                 "approved_count": approved_count,
+                "wallet_adjusted_total_inr": format_inr(wallet_adjusted_total),
                 "pending_total_inr": format_inr(pending_total),
                 "pending_count": pending_count,
                 "rejected_count": rejected_count,
@@ -1101,7 +1187,12 @@ def tenant_portal(
         return RedirectResponse(url="/login?role=tenant", status_code=status.HTTP_303_SEE_OTHER)
 
     selected_month = validate_month_str(month)
-    current_rent = ensure_rent_record(db, tenant, selected_month)
+    current_rent = ensure_rent_record(
+        db,
+        tenant,
+        selected_month,
+        apply_advance=(selected_month <= current_month_str()),
+    )
     db.commit()
 
     current_elec = (
@@ -1274,6 +1365,7 @@ def update_tenant(
         rent_rec = ensure_rent_record(db, tenant, target_month)
         rent_rec.base_rent = tenant.monthly_base_rent
         rent_rec.recalculate()
+        auto_apply_advance_to_record(db, tenant, rent_rec)
 
     db.commit()
     return {"message": f"Updated tenant {tenant.full_name}"}
@@ -1356,17 +1448,44 @@ def update_rent_payment(
         if payload.amount is None or payload.amount <= 0:
             raise HTTPException(status_code=400, detail="Payment amount must be greater than ₹0")
         added = round(payload.amount, 2)
-        record.amount_paid = round(old_paid + added, 2)
-        record.last_payment_date = pay_date
-        db.add(
-            PaymentRecord(
-                tenant_id=tenant.id,
-                rent_record_id=record.id,
-                billing_month=billing_month,
-                amount=added,
-                payment_mode=mode,
-                payment_date=pay_date,
-                note=payload.note or "Partial / installment payment",
+        pending_before = record.pending_amount
+        if pending_before <= 0:
+            applied_to_rent = 0.0
+            extra_advance = added
+            pay_type = "Advance Rent"
+        elif added <= pending_before:
+            applied_to_rent = added
+            extra_advance = 0.0
+            pay_type = "Monthly Rent"
+        else:
+            applied_to_rent = pending_before
+            extra_advance = round(added - pending_before, 2)
+            pay_type = "Combined"
+
+        if applied_to_rent > 0:
+            record.amount_paid = round(old_paid + applied_to_rent, 2)
+            record.last_payment_date = pay_date
+            db.add(
+                PaymentRecord(
+                    tenant_id=tenant.id,
+                    rent_record_id=record.id,
+                    billing_month=billing_month,
+                    amount=applied_to_rent,
+                    payment_mode=mode,
+                    payment_date=pay_date,
+                    note=payload.note or "Partial / installment payment",
+                )
+            )
+        if extra_advance > 0:
+            tenant.advance_balance = round((tenant.advance_balance or 0.0) + extra_advance, 2)
+
+        txn_note = payload.note or (
+            f"Advance wallet credit: {format_inr(extra_advance)}"
+            if extra_advance > 0 and applied_to_rent == 0
+            else (
+                f"Cleared {format_inr(applied_to_rent)} due + Credited {format_inr(extra_advance)} to Advance Balance"
+                if extra_advance > 0
+                else "Partial / installment payment"
             )
         )
         create_approved_transaction(
@@ -1377,7 +1496,9 @@ def update_rent_payment(
             payment_mode=mode,
             payment_date=pay_date,
             utr_number=utr_clean,
-            review_note=payload.note or "Partial / installment payment",
+            payment_type=pay_type,
+            advance_credited_amount=extra_advance,
+            review_note=txn_note,
         )
     elif payload.action == "set_paid":
         if payload.amount is None or payload.amount < 0:
@@ -1494,15 +1615,18 @@ def calculate_and_save_electricity(
     rent_record = ensure_rent_record(db, tenant, billing_month)
     rent_record.electricity_amount = total_amount
     rent_record.recalculate()
+    advance_deducted = auto_apply_advance_to_record(db, tenant, rent_record)
 
     db.commit()
     db.refresh(bill)
     db.refresh(rent_record)
+    db.refresh(tenant)
 
     return {
         "message": (
             f"Electricity bill {format_inr(total_amount)} ({units_used:g} units × "
             f"{format_inr(rate)}/unit) added to {tenant.full_name}'s {format_month_label(billing_month)} due"
+            + (f" ({format_inr(advance_deducted)} auto-deducted from Advance Balance)" if advance_deducted > 0 else "")
         ),
         "bill": {
             "id": bill.id,
@@ -1522,7 +1646,10 @@ def calculate_and_save_electricity(
             "amount_paid": rent_record.amount_paid,
             "pending_amount": rent_record.pending_amount,
             "status": rent_record.status,
+            "notes": rent_record.notes,
         },
+        "advance_deducted": advance_deducted,
+        "advance_balance": tenant.advance_balance,
         "whatsapp_url": build_whatsapp_reminder_url(tenant, rent_record, bill, billing_month),
         "summary": serialize_rent_summary(db, billing_month),
     }
@@ -1763,39 +1890,74 @@ def update_transaction_status(
     txn.rent_record_id = record.id
 
     if new_status == "Approved/Paid":
-        record.amount_paid = round(record.amount_paid + txn.amount_paid, 2)
-        record.last_payment_date = txn.payment_date
-        record.recalculate()
-        db.add(
-            PaymentRecord(
-                tenant_id=txn.tenant_id,
-                rent_record_id=record.id,
-                billing_month=txn.billing_month,
-                amount=txn.amount_paid,
-                payment_mode=txn.payment_mode,
-                payment_date=txn.payment_date,
-                note=f"Approved UTR {txn.utr_number or txn.transaction_id}",
+        pending_before = record.pending_amount
+        paid_amt = round(txn.amount_paid, 2)
+        if pending_before <= 0.0:
+            applied_to_rent = 0.0
+            extra_advance = paid_amt
+            txn.payment_type = "Advance Rent"
+        elif paid_amt <= pending_before:
+            applied_to_rent = paid_amt
+            extra_advance = 0.0
+            txn.payment_type = "Monthly Rent"
+        else:
+            applied_to_rent = pending_before
+            extra_advance = round(paid_amt - pending_before, 2)
+            txn.payment_type = "Combined"
+
+        if applied_to_rent > 0:
+            record.amount_paid = round(record.amount_paid + applied_to_rent, 2)
+            record.last_payment_date = txn.payment_date
+            record.recalculate()
+            db.add(
+                PaymentRecord(
+                    tenant_id=txn.tenant_id,
+                    rent_record_id=record.id,
+                    billing_month=txn.billing_month,
+                    amount=applied_to_rent,
+                    payment_mode=txn.payment_mode,
+                    payment_date=txn.payment_date,
+                    note=f"Approved UTR {txn.utr_number or txn.transaction_id}",
+                )
             )
-        )
+        if extra_advance > 0:
+            txn.tenant.advance_balance = round((txn.tenant.advance_balance or 0.0) + extra_advance, 2)
+        txn.advance_credited_amount = extra_advance
     elif new_status == "Rejected" and old_status == "Approved/Paid":
-        record.amount_paid = round(max(0.0, record.amount_paid - txn.amount_paid), 2)
-        record.recalculate()
-        db.add(
-            PaymentRecord(
-                tenant_id=txn.tenant_id,
-                rent_record_id=record.id,
-                billing_month=txn.billing_month,
-                amount=-txn.amount_paid,
-                payment_mode="Adjustment",
-                payment_date=date.today(),
-                note=f"Reversal for rejected {txn.transaction_id}",
+        applied_reversal = round(max(0.0, txn.amount_paid - (txn.advance_credited_amount or 0.0)), 2)
+        if applied_reversal > 0:
+            record.amount_paid = round(max(0.0, record.amount_paid - applied_reversal), 2)
+            record.recalculate()
+            db.add(
+                PaymentRecord(
+                    tenant_id=txn.tenant_id,
+                    rent_record_id=record.id,
+                    billing_month=txn.billing_month,
+                    amount=-applied_reversal,
+                    payment_mode="Adjustment",
+                    payment_date=date.today(),
+                    note=f"Reversal for rejected {txn.transaction_id}",
+                )
             )
-        )
+        if txn.advance_credited_amount:
+            txn.tenant.advance_balance = round(
+                max(0.0, (txn.tenant.advance_balance or 0.0) - txn.advance_credited_amount), 2
+            )
+            txn.advance_credited_amount = 0.0
 
     txn.status = new_status
     txn.reviewed_at = datetime.now(timezone.utc)
     if payload.review_note is not None:
         txn.review_note = payload.review_note.strip() or None
+    elif new_status == "Approved/Paid" and txn.advance_credited_amount > 0:
+        if txn.payment_type == "Advance Rent":
+            txn.review_note = f"Credited {format_inr(txn.advance_credited_amount)} to Advance Balance"
+        else:
+            applied_amt = round(txn.amount_paid - txn.advance_credited_amount, 2)
+            txn.review_note = (
+                f"Cleared {format_inr(applied_amt)} due + Credited "
+                f"{format_inr(txn.advance_credited_amount)} to Advance Balance"
+            )
 
     db.commit()
     db.refresh(txn)
@@ -1805,10 +1967,13 @@ def update_transaction_status(
             "id": txn.id,
             "transaction_id": txn.transaction_id,
             "status": txn.status,
+            "payment_type": txn.payment_type,
+            "advance_credited_amount": txn.advance_credited_amount,
             "review_note": txn.review_note or "",
         },
         "rent_status": record.status,
         "pending_amount": record.pending_amount,
+        "advance_balance": txn.tenant.advance_balance,
     }
 
 
@@ -1869,6 +2034,14 @@ async def submit_tenant_payment(
         stored_screenshot_path = f"uploads/screenshots/{stored_name}"
 
     rent_record = ensure_rent_record(db, tenant, cleaned_month)
+    amt_rounded = round(amount_paid, 2)
+    if rent_record.pending_amount <= 0:
+        pay_type = "Advance Rent"
+    elif amt_rounded <= rent_record.pending_amount:
+        pay_type = "Monthly Rent"
+    else:
+        pay_type = "Combined"
+
     now_utc = datetime.now(timezone.utc)
     txn = Transaction(
         transaction_id=generate_transaction_id(),
@@ -1877,10 +2050,12 @@ async def submit_tenant_payment(
         billing_month=cleaned_month,
         base_rent_amount=rent_record.base_rent,
         electricity_bill_amount=rent_record.electricity_amount,
-        amount_paid=round(amount_paid, 2),
+        amount_paid=amt_rounded,
         utr_number=utr_clean,
         screenshot_path=stored_screenshot_path,
         payment_mode=mode,
+        payment_type=pay_type,
+        advance_credited_amount=0.0,
         payment_date=pay_date,
         payment_timestamp=now_utc,
         status="Pending Verification",
@@ -1895,10 +2070,47 @@ async def submit_tenant_payment(
             "id": txn.id,
             "transaction_id": txn.transaction_id,
             "utr_number": txn.utr_number,
+            "payment_type": txn.payment_type,
             "status": txn.status,
             "screenshot_url": f"/{txn.screenshot_path}" if txn.screenshot_path else None,
         },
     }
+
+
+@app.get("/api/tenant/upi-qr.svg")
+def dynamic_tenant_upi_qr(
+    amount: Optional[float] = None,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_tenant),
+):
+    """Return a dynamic SVG QR code for the logged-in tenant's selected/custom UPI payment amount."""
+    tenant = db.query(Tenant).filter(Tenant.id == user["user_id"]).first()
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    landlord = db.query(Landlord).first()
+    upi_id = (landlord.upi_id or "").strip() if landlord else ""
+    if not upi_id:
+        raise HTTPException(status_code=404, detail="Landlord UPI ID not configured")
+
+    account_name = (landlord.upi_account_name or landlord.full_name or "Landlord").strip()
+    if amount is None or amount <= 0:
+        curr_rec = ensure_rent_record(db, tenant, current_month_str())
+        db.commit()
+        pay_amt = curr_rec.pending_amount if curr_rec.pending_amount > 0 else tenant.monthly_base_rent
+    else:
+        pay_amt = round(amount, 2)
+
+    query_params = (
+        f"pa={quote(upi_id, safe='')}"
+        f"&pn={quote(account_name, safe='')}"
+        f"&am={quote(f'{pay_amt:.2f}', safe='')}"
+        f"&cu=INR"
+        f"&tn={quote(f'Rent-{tenant.room_number}', safe='')}"
+    )
+    svg = render_qr_svg(f"upi://pay?{query_params}")
+    if not svg:
+        raise HTTPException(status_code=503, detail="QR generator unavailable")
+    return Response(content=svg, media_type="image/svg+xml")
 
 
 @app.post("/api/tenant/complaints", status_code=status.HTTP_201_CREATED)

@@ -235,11 +235,19 @@
                 <span>Paid So Far</span>
                 <span class="font-bold text-emerald-400">{{ current_rent.amount_paid | inr }}</span>
               </div>
-              <div class="pt-2.5 border-t border-slate-700/80">
-                <span class="text-[11px] uppercase tracking-wider text-slate-400 block">Pending Balance (Baki)</span>
-                <span class="text-3xl font-extrabold {% if current_rent.pending_amount > 0 %}text-rose-400{% else %}text-emerald-400{% endif %}">
-                  {{ current_rent.pending_amount | inr }}
-                </span>
+              <div class="pt-2.5 border-t border-slate-700/80 flex items-end justify-between gap-2">
+                <div>
+                  <span class="text-[11px] uppercase tracking-wider text-slate-400 block">Pending Balance (Baki)</span>
+                  <span class="text-3xl font-extrabold {% if current_rent.pending_amount > 0 %}text-rose-400{% else %}text-emerald-400{% endif %}">
+                    {{ current_rent.pending_amount | inr }}
+                  </span>
+                </div>
+                <div class="text-right">
+                  <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-extrabold border
+                    {% if tenant.advance_balance > 0 %}bg-teal-500/20 text-teal-300 border-teal-400/30{% else %}bg-slate-800 text-slate-300 border-slate-700{% endif %}">
+                    Advance Balance: {{ tenant.advance_balance | inr }}
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -286,6 +294,10 @@
               <dt class="text-slate-500">Security Deposit</dt>
               <dd class="font-bold text-emerald-700">{{ tenant.security_deposit | inr }}</dd>
             </div>
+            <div class="flex justify-between tabular-nums">
+              <dt class="text-slate-500">Advance Wallet</dt>
+              <dd class="font-extrabold {% if tenant.advance_balance > 0 %}text-teal-700{% else %}text-slate-700{% endif %}">{{ tenant.advance_balance | inr }}</dd>
+            </div>
             <div class="flex justify-between">
               <dt class="text-slate-500">Portal Login ID</dt>
               <dd class="font-mono text-xs font-bold bg-slate-100 px-2 py-0.5 rounded text-slate-700">{{ tenant.login_id }}</dd>
@@ -324,20 +336,62 @@
           <p class="text-xs sm:text-sm text-slate-500">Tap a UPI button on mobile with the exact due pre-filled, or scan the QR code from your desktop, then submit your 12-digit UTR below.</p>
         </div>
 
-        <div class="text-left sm:text-right tabular-nums">
+        <div class="text-left sm:text-right tabular-nums space-y-1">
           <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
-            {% if current_rent.pending_amount > 0 %}Pending Payable Amount{% else %}Monthly Billed Total{% endif %}
+            {% if current_rent.pending_amount > 0 %}Pending Payable Amount{% else %}Payable / Advance Amount{% endif %}
           </span>
-          <span class="text-2xl font-extrabold {% if current_rent.pending_amount > 0 %}text-emerald-700{% else %}text-slate-700{% endif %}">
+          <span class="text-2xl font-extrabold {% if current_rent.pending_amount > 0 %}text-emerald-700{% else %}text-slate-700{% endif %}" id="upi-header-amount">
             {{ upi_data.payable_amount_inr }}
           </span>
+          <div class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border
+            {% if tenant.advance_balance > 0 %}bg-teal-50 text-teal-800 border-teal-200{% else %}bg-slate-100 text-slate-600 border-slate-200{% endif %}">
+            Advance Balance: {{ tenant.advance_balance | inr }}
+          </div>
         </div>
       </div>
 
       <div class="p-5 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <!-- Left Column: UPI App Chooser + Copy UPI ID + Static QR Code -->
+        <!-- Left Column: Custom/Multi-Month Selector + UPI App Chooser + Copy UPI ID + Static QR Code -->
         <div class="lg:col-span-6 space-y-5">
           {% if upi_data.configured %}
+          <!-- Custom / Multi-Month Advance Payment Selector -->
+          <div class="rounded-2xl border border-indigo-200/80 bg-indigo-50/40 p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-extrabold uppercase tracking-wider text-indigo-900">Choose Amount (Current Due or Advance)</span>
+              <span id="upi-type-hint" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-white text-indigo-700 border border-indigo-200">
+                {% if current_rent.pending_amount > 0 %}Monthly Rent{% else %}Advance Rent{% endif %}
+              </span>
+            </div>
+
+            {% set base_due = current_rent.pending_amount if current_rent.pending_amount > 0 else tenant.monthly_base_rent %}
+            <div class="flex flex-wrap gap-1.5">
+              {% if current_rent.pending_amount > 0 %}
+              <button type="button" onclick="selectPresetAmount({{ current_rent.pending_amount }})" class="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-600 hover:text-white border border-indigo-200 text-xs font-bold text-indigo-700 transition tabular-nums">
+                Current Due ({{ current_rent.pending_amount | inr }})
+              </button>
+              {% endif %}
+              <button type="button" onclick="selectPresetAmount({{ (current_rent.pending_amount + tenant.monthly_base_rent) | round(2) }})" class="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-600 hover:text-white border border-indigo-200 text-xs font-bold text-indigo-700 transition tabular-nums">
+                +1 Mo Advance ({{ (current_rent.pending_amount + tenant.monthly_base_rent) | inr }})
+              </button>
+              <button type="button" onclick="selectPresetAmount({{ (current_rent.pending_amount + (tenant.monthly_base_rent * 2)) | round(2) }})" class="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-600 hover:text-white border border-indigo-200 text-xs font-bold text-indigo-700 transition tabular-nums">
+                +2 Mos Advance ({{ (current_rent.pending_amount + (tenant.monthly_base_rent * 2)) | inr }})
+              </button>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <label for="upi-custom-amount" class="text-xs font-bold text-slate-600 whitespace-nowrap">Custom Amount (₹):</label>
+              <input
+                type="number"
+                step="0.01"
+                min="1"
+                id="upi-custom-amount"
+                value="{{ base_due }}"
+                oninput="onUpiAmountChanged(this.value)"
+                class="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm font-extrabold tabular-nums text-slate-900 focus:border-indigo-500 outline-none"
+              />
+            </div>
+          </div>
+
           <!-- Landlord UPI ID + Copy Button -->
           <div class="rounded-2xl border border-slate-200 bg-slate-50 p-4 flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -367,12 +421,13 @@
               <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
               </svg>
-              <span>Pay via UPI App ({{ upi_data.payable_amount_inr }})</span>
+              <span id="pay-via-upi-label">Pay via UPI App ({{ upi_data.payable_amount_inr }})</span>
             </a>
 
             <!-- Quick-Tap App Fallback Buttons -->
             <div class="grid grid-cols-3 gap-2.5">
               <a
+                id="upi-gpay-btn"
                 href="{{ upi_data.gpay_url }}"
                 class="rounded-xl border border-slate-200 bg-white hover:border-blue-400 hover:bg-blue-50/50 py-2.5 px-3 text-center text-xs font-extrabold text-slate-800 transition shadow-sm flex items-center justify-center gap-1.5"
               >
@@ -380,6 +435,7 @@
                 GPay
               </a>
               <a
+                id="upi-phonepe-btn"
                 href="{{ upi_data.phonepe_url }}"
                 class="rounded-xl border border-slate-200 bg-white hover:border-purple-400 hover:bg-purple-50/50 py-2.5 px-3 text-center text-xs font-extrabold text-slate-800 transition shadow-sm flex items-center justify-center gap-1.5"
               >
@@ -387,6 +443,7 @@
                 PhonePe
               </a>
               <a
+                id="upi-paytm-btn"
                 href="{{ upi_data.paytm_url }}"
                 class="rounded-xl border border-slate-200 bg-white hover:border-sky-400 hover:bg-sky-50/50 py-2.5 px-3 text-center text-xs font-extrabold text-slate-800 transition shadow-sm flex items-center justify-center gap-1.5"
               >
@@ -401,7 +458,7 @@
 
           <!-- Static / Scannable QR Code Panel for Desktop Users -->
           <div class="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-center space-y-2.5">
-            <div class="text-xs font-bold uppercase tracking-wider text-slate-600">
+            <div class="text-xs font-bold uppercase tracking-wider text-slate-600" id="qr-card-title">
               {% if upi_data.static_qr_url %}Landlord Static UPI QR Code{% else %}Scan &amp; Pay QR Code ({{ upi_data.payable_amount_inr }}){% endif %}
             </div>
             {% if upi_data.static_qr_url %}
@@ -411,11 +468,14 @@
                 class="w-44 h-44 mx-auto rounded-xl border border-slate-200 bg-white object-contain p-1.5 shadow-sm"
               />
             {% elif upi_data.generated_qr_svg %}
-              <div class="inline-block p-2 rounded-xl border border-slate-200 bg-white shadow-sm">
+              <div id="dynamic-qr-wrapper" class="inline-block p-2 rounded-xl border border-slate-200 bg-white shadow-sm">
                 {{ upi_data.generated_qr_svg | safe }}
               </div>
+              <img id="dynamic-qr-img" src="" alt="Dynamic UPI QR Code" class="hidden w-44 h-44 mx-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm" />
             {% else %}
-              <p class="text-xs text-slate-500 py-4">No payable QR needed when balance is ₹0.</p>
+              <div id="dynamic-qr-wrapper" class="hidden"></div>
+              <img id="dynamic-qr-img" src="" alt="Dynamic UPI QR Code" class="hidden w-44 h-44 mx-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm" />
+              <p id="qr-zero-msg" class="text-xs text-slate-500 py-4">Select a multi-month or custom advance amount above to generate a QR code.</p>
             {% endif %}
             <div class="text-[11px] text-slate-500">
               Scan with GPay, PhonePe, Paytm, or any BHIM UPI app
@@ -713,8 +773,15 @@
                 <div class="text-xs text-slate-500 mt-0.5">{{ txn.payment_date.strftime('%d %b %Y') }} &bull; {{ txn.payment_timestamp.strftime('%I:%M %p') }}</div>
                 <div class="text-[11px] text-slate-400">{{ txn.payment_mode }}</div>
               </td>
-              <td class="px-4 py-4 align-top font-semibold text-slate-800 whitespace-nowrap">
-                {{ txn.billing_month | month_label }}
+              <td class="px-4 py-4 align-top whitespace-nowrap">
+                <div class="font-semibold text-slate-800">{{ txn.billing_month | month_label }}</div>
+                <span class="inline-flex mt-1 px-2 py-0.5 rounded-md text-[10px] font-bold border
+                  {% if txn.payment_type == 'Advance Rent' %}bg-teal-50 text-teal-800 border-teal-200
+                  {% elif txn.payment_type == 'Combined' %}bg-indigo-50 text-indigo-800 border-indigo-200
+                  {% elif txn.payment_type == 'Advance Adjustment' %}bg-purple-50 text-purple-800 border-purple-200
+                  {% else %}bg-slate-100 text-slate-700 border-slate-200{% endif %}">
+                  {{ txn.payment_type }}
+                </span>
               </td>
               <td class="px-4 py-4 align-top text-xs tabular-nums">
                 <div>Base: <strong class="text-slate-900">{{ txn.base_rent_amount | inr }}</strong></div>
@@ -815,7 +882,11 @@
               <td class="px-4 py-3 text-right text-emerald-700 font-semibold">{{ r.amount_paid | inr }}</td>
               <td class="px-4 py-3 text-center">
                 {% if r.status == 'Paid' %}
-                <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Paid (Clear)</span>
+                  {% if r.notes == 'Paid (From Advance)' %}
+                  <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-teal-50 text-teal-800 border border-teal-200">Paid (From Advance)</span>
+                  {% else %}
+                  <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Paid (Clear)</span>
+                  {% endif %}
                 {% else %}
                 <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">Pending ({{ r.pending_amount | inr }})</span>
                 {% endif %}
@@ -923,7 +994,78 @@
   }
 
   // ---------- Tenant Payment Submission, UPI Copy & Screenshot Preview ----------
+  const UPI_CONFIG = {
+    configured: {{ upi_data.configured | tojson }},
+    upiId: {{ upi_data.upi_id | tojson }},
+    accountName: {{ upi_data.account_name | tojson }},
+    note: {{ upi_data.note | tojson }},
+    hasStaticQr: {{ (upi_data.static_qr_url is not none) | tojson }},
+    currentPending: {{ current_rent.pending_amount }},
+  };
   let ssObjectUrl = null;
+
+  function selectPresetAmount(amount) {
+    const clean = Math.max(1, Math.round(Number(amount || 0) * 100) / 100);
+    const input = document.getElementById("upi-custom-amount");
+    if (input) input.value = clean;
+    onUpiAmountChanged(clean);
+  }
+
+  function onUpiAmountChanged(rawVal) {
+    const amt = Math.round(Math.max(0, Number(rawVal || 0)) * 100) / 100;
+    const tpAmount = document.getElementById("tp-amount");
+    if (tpAmount && amt > 0) tpAmount.value = amt;
+
+    const headerAmt = document.getElementById("upi-header-amount");
+    if (headerAmt && amt > 0) headerAmt.textContent = formatINR(amt);
+
+    const hintEl = document.getElementById("upi-type-hint");
+    if (hintEl && amt > 0) {
+      if (UPI_CONFIG.currentPending <= 0) {
+        hintEl.textContent = `Advance Rent (+${formatINR(amt)} Wallet)`;
+      } else if (amt <= UPI_CONFIG.currentPending) {
+        hintEl.textContent = "Monthly Rent";
+      } else {
+        const extra = Math.round((amt - UPI_CONFIG.currentPending) * 100) / 100;
+        hintEl.textContent = `Combined (+${formatINR(extra)} Advance)`;
+      }
+    }
+
+    if (!UPI_CONFIG.configured || amt <= 0) return;
+
+    const params =
+      `pa=${encodeURIComponent(UPI_CONFIG.upiId)}` +
+      `&pn=${encodeURIComponent(UPI_CONFIG.accountName)}` +
+      `&am=${encodeURIComponent(amt.toFixed(2))}` +
+      `&cu=INR` +
+      `&tn=${encodeURIComponent(UPI_CONFIG.note)}`;
+
+    const genericBtn = document.getElementById("pay-via-upi-btn");
+    const genericLabel = document.getElementById("pay-via-upi-label");
+    if (genericBtn) genericBtn.href = `upi://pay?${params}`;
+    if (genericLabel) genericLabel.textContent = `Pay via UPI App (${formatINR(amt)})`;
+
+    const gpay = document.getElementById("upi-gpay-btn");
+    const phonepe = document.getElementById("upi-phonepe-btn");
+    const paytm = document.getElementById("upi-paytm-btn");
+    if (gpay) gpay.href = `tez://upi/pay?${params}`;
+    if (phonepe) phonepe.href = `phonepe://pay?${params}`;
+    if (paytm) paytm.href = `paytmmp://pay?${params}`;
+
+    if (!UPI_CONFIG.hasStaticQr) {
+      const qrTitle = document.getElementById("qr-card-title");
+      if (qrTitle) qrTitle.textContent = `Scan & Pay QR Code (${formatINR(amt)})`;
+      const svgWrapper = document.getElementById("dynamic-qr-wrapper");
+      const qrImg = document.getElementById("dynamic-qr-img");
+      const zeroMsg = document.getElementById("qr-zero-msg");
+      if (svgWrapper) svgWrapper.classList.add("hidden");
+      if (zeroMsg) zeroMsg.classList.add("hidden");
+      if (qrImg) {
+        qrImg.src = `/api/tenant/upi-qr.svg?amount=${encodeURIComponent(amt.toFixed(2))}`;
+        qrImg.classList.remove("hidden");
+      }
+    }
+  }
 
   function openTenantPaymentModal() {
     const target = document.getElementById("pay-via-upi-section");
