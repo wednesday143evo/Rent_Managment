@@ -45,3 +45,15 @@ Rent_Managment/
   - `flat101` / `tenant123` (Aarav Sharma — Flat 101)
   - `flat102` / `tenant123` (Priya Nair — Flat 102)
   - `room204` / `tenant123` (Rohan Verma — Room 204)
+
+## Deploy on Render
+
+This repository includes [render.yaml](render.yaml) and a `/health` endpoint.
+
+- **Build Command:** `pip install -r requirements.txt`
+- **Start Command:** `uvicorn main:app --host 0.0.0.0 --port $PORT`
+- **Recommended Environment Variables:**
+  - `RENT_APP_SECRET_KEY` (auto-generated in `render.yaml`)
+  - `RENT_ADMIN_USERNAME` and `RENT_ADMIN_PASSWORD` (change defaults for production)
+  - `RENT_DATA_DIR` (optional; point to a mounted Persistent Disk like `/var/data` on paid Render plans so SQLite & videos persist across redeploys)
+

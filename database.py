@@ -1,5 +1,6 @@
 """Database configuration and SQLite session management for Rent Management Dashboard."""
 
+import os
 from pathlib import Path
 from typing import Generator
 
@@ -7,22 +8,31 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, sessionmaker, Session
 
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "rent_management.db"
-DATABASE_URL = f"sqlite:///{DB_PATH.as_posix()}"
+DATA_DIR = Path(os.environ["RENT_DATA_DIR"]) if os.environ.get("RENT_DATA_DIR") else BASE_DIR
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+DB_PATH = DATA_DIR / "rent_management.db"
+
+_env_db_url = os.environ.get("DATABASE_URL", "").strip()
+if _env_db_url.startswith("postgres://"):
+    _env_db_url = _env_db_url.replace("postgres://", "postgresql://", 1)
+
+DATABASE_URL = _env_db_url or f"sqlite:///{DB_PATH.as_posix()}"
+IS_SQLITE = DATABASE_URL.startswith("sqlite")
 
 engine = create_engine(
     DATABASE_URL,
-    connect_args={"check_same_thread": False},
+    connect_args={"check_same_thread": False} if IS_SQLITE else {},
     echo=False,
 )
 
 
-@event.listens_for(engine, "connect")
-def _set_sqlite_pragma(dbapi_connection, _connection_record) -> None:
-    """Enable foreign key constraints on every SQLite connection."""
-    cursor = dbapi_connection.cursor()
-    cursor.execute("PRAGMA foreign_keys=ON")
-    cursor.close()
+if IS_SQLITE:
+    @event.listens_for(engine, "connect")
+    def _set_sqlite_pragma(dbapi_connection, _connection_record) -> None:
+        """Enable foreign key constraints on every SQLite connection."""
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
 
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

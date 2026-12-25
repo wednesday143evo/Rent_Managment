@@ -95,6 +95,11 @@ def test_inr_formatting():
 
 
 def test_auth_access_controls(client: TestClient):
+    # Health endpoint returns 200 OK
+    health = client.get("/health")
+    assert health.status_code == 200
+    assert health.json() == {"status": "ok"}
+
     # Unauthenticated redirects
     assert client.get("/", follow_redirects=False).headers["location"] == "/login"
     assert client.get("/landlord", follow_redirects=False).headers["location"] == "/login?role=landlord"

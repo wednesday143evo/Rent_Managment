@@ -34,7 +34,8 @@ from models import AppMeta, Complaint, ElectricityBill, Landlord, PaymentRecord,
 BASE_DIR = Path(__file__).resolve().parent
 TEMPLATES_DIR = BASE_DIR / "templates"
 STATIC_DIR = BASE_DIR / "static"
-UPLOAD_VIDEO_DIR = BASE_DIR / "uploads" / "videos"
+DATA_DIR = Path(os.environ["RENT_DATA_DIR"]) if os.environ.get("RENT_DATA_DIR") else BASE_DIR
+UPLOAD_VIDEO_DIR = DATA_DIR / "uploads" / "videos"
 
 for _dir in (TEMPLATES_DIR, STATIC_DIR, UPLOAD_VIDEO_DIR):
     _dir.mkdir(parents=True, exist_ok=True)
@@ -502,6 +503,12 @@ class ComplaintStatusPayload(BaseModel):
 
 
 # ---------- HTML Page Routes ----------
+
+
+@app.get("/health")
+def health_check():
+    """Lightweight health check endpoint for Render / load balancers."""
+    return {"status": "ok"}
 
 
 @app.get("/", response_class=HTMLResponse)
