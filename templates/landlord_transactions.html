@@ -1,0 +1,373 @@
+{% extends "base.html" %}
+
+{% block title %}Transaction History — RentFlow India{% endblock %}
+
+{% block body %}
+<div class="min-h-screen flex flex-col bg-slate-50">
+  <!-- Top Sticky Navigation Bar -->
+  <header class="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="flex flex-wrap items-center justify-between gap-3 py-3.5">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-md shadow-indigo-600/20">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
+            </svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="text-lg font-extrabold tracking-tight text-slate-900">RentFlow <span class="text-indigo-600">Transactions</span></span>
+              <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                Landlord Admin
+              </span>
+            </div>
+            <p class="text-xs text-slate-500">Verify UTR payments, inspect screenshots, and print official receipts</p>
+          </div>
+        </div>
+
+        <nav class="flex items-center gap-2 text-sm font-semibold">
+          <a
+            href="/landlord"
+            class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 transition"
+          >
+            &larr; Dashboard
+          </a>
+          <a
+            href="/landlord/transactions"
+            class="px-3.5 py-2 rounded-xl bg-indigo-600 text-white shadow-sm flex items-center gap-1.5"
+          >
+            Transaction History
+            {% if pending_verification_count > 0 %}
+            <span class="px-1.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-400 text-slate-950">
+              {{ pending_verification_count }}
+            </span>
+            {% endif %}
+          </a>
+          <a
+            href="/logout"
+            class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 transition"
+          >
+            Logout
+          </a>
+        </nav>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+    <!-- Summary Strip -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+        <span class="text-xs font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
+          Approved / Paid
+        </span>
+        <div class="mt-3 text-2xl font-extrabold text-slate-900 tabular-nums">{{ txn_summary.approved_total_inr }}</div>
+        <p class="mt-1 text-xs text-slate-500">{{ txn_summary.approved_count }} verified transaction(s)</p>
+      </div>
+
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+        <span class="text-xs font-bold uppercase tracking-wider text-amber-800 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-200">
+          Pending Verification
+        </span>
+        <div class="mt-3 text-2xl font-extrabold text-amber-600 tabular-nums">{{ txn_summary.pending_total_inr }}</div>
+        <p class="mt-1 text-xs text-slate-500">{{ txn_summary.pending_count }} awaiting approval</p>
+      </div>
+
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+        <span class="text-xs font-bold uppercase tracking-wider text-rose-700 bg-rose-50 px-2.5 py-1 rounded-full border border-rose-200">
+          Rejected
+        </span>
+        <div class="mt-3 text-2xl font-extrabold text-rose-600 tabular-nums">{{ txn_summary.rejected_count }}</div>
+        <p class="mt-1 text-xs text-slate-500">Declined or invalid UTR submissions</p>
+      </div>
+
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+        <span class="text-xs font-bold uppercase tracking-wider text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-full border border-indigo-200">
+          Showing Results
+        </span>
+        <div class="mt-3 text-2xl font-extrabold text-slate-900 tabular-nums">{{ txn_summary.total_count }}</div>
+        <p class="mt-1 text-xs text-slate-500">Matching current filters</p>
+      </div>
+    </section>
+
+    <!-- Filter Controls -->
+    <section class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
+      <form method="get" action="/landlord/transactions" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+        <div class="lg:col-span-4">
+          <label for="filter-q" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Tenant Name / Room / UTR / Txn ID</label>
+          <input
+            type="text"
+            id="filter-q"
+            name="q"
+            value="{{ filter_q }}"
+            placeholder="e.g. Priya, Flat 102, 435910284712..."
+            class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none"
+          />
+        </div>
+
+        <div class="lg:col-span-3">
+          <label for="filter-month" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Billing Month / Year</label>
+          <select
+            id="filter-month"
+            name="month"
+            class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold focus:border-indigo-500 outline-none"
+          >
+            <option value="">All Months</option>
+            {% for opt in month_options %}
+            <option value="{{ opt.value }}" {% if opt.value == filter_month %}selected{% endif %}>{{ opt.label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="lg:col-span-3">
+          <label for="filter-status" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Status</label>
+          <select
+            id="filter-status"
+            name="status_filter"
+            class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold focus:border-indigo-500 outline-none"
+          >
+            <option value="">All Statuses</option>
+            <option value="Paid" {% if filter_status in ['Paid', 'Approved/Paid'] %}selected{% endif %}>Paid (Approved)</option>
+            <option value="Pending Verification" {% if filter_status == 'Pending Verification' %}selected{% endif %}>Pending Verification</option>
+            <option value="Rejected" {% if filter_status == 'Rejected' %}selected{% endif %}>Rejected</option>
+          </select>
+        </div>
+
+        <div class="lg:col-span-2 flex items-center gap-2">
+          <button
+            type="submit"
+            class="flex-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-4 text-sm shadow-sm transition"
+          >
+            Filter
+          </button>
+          <a
+            href="/landlord/transactions"
+            class="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold py-2 px-3 text-sm transition"
+          >
+            Reset
+          </a>
+        </div>
+      </form>
+    </section>
+
+    <!-- Transactions Table -->
+    <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+        <h1 class="text-base sm:text-lg font-extrabold text-slate-900">All Tenant Payment Transactions</h1>
+        <span class="text-xs font-semibold text-slate-500">{{ transactions | length }} record(s)</span>
+      </div>
+
+      {% if transactions %}
+      <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-slate-200 text-sm">
+          <thead class="bg-slate-50 text-xs font-bold uppercase tracking-wider text-slate-500">
+            <tr>
+              <th class="px-5 py-3.5 text-left">Transaction &amp; Timestamp</th>
+              <th class="px-4 py-3.5 text-left">Tenant &amp; Room</th>
+              <th class="px-4 py-3.5 text-left">Month</th>
+              <th class="px-4 py-3.5 text-left">Breakdown (Base + Elec)</th>
+              <th class="px-4 py-3.5 text-right">Amount Paid</th>
+              <th class="px-4 py-3.5 text-left">UTR &amp; Screenshot</th>
+              <th class="px-4 py-3.5 text-center">Status</th>
+              <th class="px-5 py-3.5 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 bg-white">
+            {% for txn in transactions %}
+            <tr class="hover:bg-slate-50/80 transition">
+              <td class="px-5 py-4 align-top">
+                <div class="font-mono text-xs font-bold text-slate-900">{{ txn.transaction_id }}</div>
+                <div class="text-xs text-slate-500 mt-1">{{ txn.payment_date.strftime('%d %b %Y') }}</div>
+                <div class="text-[11px] text-slate-400">{{ txn.payment_timestamp.strftime('%I:%M %p') }} &bull; {{ txn.payment_mode }}</div>
+              </td>
+
+              <td class="px-4 py-4 align-top">
+                <div class="font-bold text-slate-900">{{ txn.tenant.full_name }}</div>
+                <span class="inline-flex mt-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-xs font-bold border border-slate-200">
+                  {{ txn.tenant.room_number }}
+                </span>
+              </td>
+
+              <td class="px-4 py-4 align-top whitespace-nowrap font-semibold text-slate-800">
+                {{ txn.billing_month | month_label }}
+              </td>
+
+              <td class="px-4 py-4 align-top text-xs tabular-nums">
+                <div class="text-slate-600">Base: <span class="font-semibold text-slate-900">{{ txn.base_rent_amount | inr }}</span></div>
+                <div class="text-slate-600 mt-0.5">Elec: <span class="font-semibold text-amber-700">{{ txn.electricity_bill_amount | inr }}</span></div>
+              </td>
+
+              <td class="px-4 py-4 align-top text-right whitespace-nowrap tabular-nums">
+                <div class="text-base font-extrabold text-slate-900">{{ txn.amount_paid | inr }}</div>
+              </td>
+
+              <td class="px-4 py-4 align-top">
+                {% if txn.utr_number %}
+                <span class="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 font-mono text-xs font-bold border border-slate-200">
+                  UTR: {{ txn.utr_number }}
+                </span>
+                {% else %}
+                <span class="text-xs text-slate-400">No UTR</span>
+                {% endif %}
+
+                {% if txn.screenshot_path %}
+                <div class="mt-1.5">
+                  <button
+                    type="button"
+                    onclick="openScreenshotModal('/{{ txn.screenshot_path }}', '{{ txn.transaction_id }}')"
+                    class="inline-flex items-center gap-1 text-xs font-bold text-indigo-600 hover:text-indigo-800"
+                  >
+                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                    </svg>
+                    View Screenshot
+                  </button>
+                </div>
+                {% endif %}
+                {% if txn.review_note %}
+                <div class="text-[11px] text-slate-500 mt-1 max-w-[200px]">{{ txn.review_note }}</div>
+                {% endif %}
+              </td>
+
+              <td class="px-4 py-4 align-top text-center whitespace-nowrap">
+                {% if txn.status == 'Approved/Paid' %}
+                <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                  Approved/Paid
+                </span>
+                {% elif txn.status == 'Pending Verification' %}
+                <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                  <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                  Pending Verification
+                </span>
+                {% else %}
+                <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                  <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+                  Rejected
+                </span>
+                {% endif %}
+              </td>
+
+              <td class="px-5 py-4 align-top text-right whitespace-nowrap">
+                <div class="inline-flex flex-wrap justify-end gap-1.5">
+                  {% if txn.status == 'Pending Verification' %}
+                  <button
+                    type="button"
+                    onclick="reviewTransaction({{ txn.id }}, 'Approved/Paid')"
+                    class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-sm"
+                  >
+                    Approve &amp; Mark Paid
+                  </button>
+                  <button
+                    type="button"
+                    onclick="openRejectModal({{ txn.id }}, '{{ txn.transaction_id }}')"
+                    class="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold border border-rose-200 transition"
+                  >
+                    Reject
+                  </button>
+                  {% elif txn.status == 'Approved/Paid' %}
+                  <a
+                    href="/receipts/{{ txn.transaction_id }}"
+                    class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition"
+                  >
+                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+                    </svg>
+                    View/Print Receipt
+                  </a>
+                  {% else %}
+                  <button
+                    type="button"
+                    onclick="reviewTransaction({{ txn.id }}, 'Approved/Paid')"
+                    class="px-2.5 py-1.5 rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50 text-xs font-bold transition"
+                  >
+                    Approve Instead
+                  </button>
+                  {% endif %}
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="py-14 px-6 text-center text-sm text-slate-500">
+        No transactions found matching your filters.
+      </div>
+      {% endif %}
+    </section>
+  </main>
+</div>
+
+<!-- Screenshot Lightbox Modal -->
+<div id="screenshot-modal" class="hidden fixed inset-0 z-50 modal-backdrop bg-slate-900/75 flex items-center justify-center p-4">
+  <div class="modal-panel bg-white rounded-2xl shadow-2xl max-w-xl w-full overflow-hidden">
+    <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+      <h3 class="text-sm font-extrabold text-slate-900" id="ss-modal-title">Payment Screenshot</h3>
+      <button type="button" onclick="document.getElementById('screenshot-modal').classList.add('hidden')" class="text-slate-400 hover:text-slate-700 text-2xl leading-none">&times;</button>
+    </div>
+    <div class="p-4 bg-slate-950 flex justify-center">
+      <img id="ss-modal-img" src="" alt="Payment Screenshot" class="max-h-[70vh] rounded-lg object-contain" />
+    </div>
+  </div>
+</div>
+
+<!-- Reject Transaction Modal -->
+<div id="reject-modal" class="hidden fixed inset-0 z-50 modal-backdrop bg-slate-900/60 flex items-center justify-center p-4">
+  <div class="modal-panel bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-6">
+    <h3 class="text-lg font-extrabold text-slate-900">Reject Transaction?</h3>
+    <p class="text-xs text-slate-500 mt-1">Transaction: <span id="rej-txn-code" class="font-mono font-bold text-slate-700"></span></p>
+    <input type="hidden" id="rej-txn-id" />
+    <div class="mt-4">
+      <label for="rej-note" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">Reason for Rejection (Optional)</label>
+      <input
+        type="text"
+        id="rej-note"
+        placeholder="e.g. UTR not found in bank statement"
+        class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-rose-500 outline-none"
+      />
+    </div>
+    <div class="mt-5 flex justify-end gap-2">
+      <button type="button" onclick="document.getElementById('reject-modal').classList.add('hidden')" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700">Cancel</button>
+      <button type="button" onclick="confirmRejectTransaction()" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold">Confirm Reject</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function openScreenshotModal(url, txnCode) {
+    document.getElementById("ss-modal-title").textContent = `Payment Screenshot — ${txnCode}`;
+    document.getElementById("ss-modal-img").src = url;
+    document.getElementById("screenshot-modal").classList.remove("hidden");
+  }
+
+  function openRejectModal(txnId, txnCode) {
+    document.getElementById("rej-txn-id").value = txnId;
+    document.getElementById("rej-txn-code").textContent = txnCode;
+    document.getElementById("rej-note").value = "";
+    document.getElementById("reject-modal").classList.remove("hidden");
+  }
+
+  async function confirmRejectTransaction() {
+    const txnId = document.getElementById("rej-txn-id").value;
+    const note = document.getElementById("rej-note").value.trim();
+    await reviewTransaction(txnId, "Rejected", note || "Rejected by landlord");
+  }
+
+  async function reviewTransaction(txnId, newStatus, note = null) {
+    try {
+      const data = await apiRequest(`/api/transactions/${txnId}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: newStatus, review_note: note }),
+      });
+      saveFlashToast(data.message, newStatus === "Approved/Paid" ? "success" : "info");
+      window.location.reload();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+</script>
+{% endblock %}

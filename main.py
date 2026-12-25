@@ -4,17 +4,17 @@ import os
 import re
 import uuid
 from contextlib import asynccontextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
-from sqlalchemy import desc
+from sqlalchemy import desc, or_
 from sqlalchemy.orm import Session, joinedload
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -28,16 +28,32 @@ from auth import (
     require_tenant,
     verify_password,
 )
-from database import Base, SessionLocal, engine, get_db
-from models import AppMeta, Complaint, ElectricityBill, Landlord, PaymentRecord, RentRecord, Tenant
+from database import Base, SessionLocal, engine, ensure_sqlite_schema_updates, get_db
+
+try:
+    import qrcode
+except ImportError:  # pragma: no cover
+    qrcode = None
+from models import (
+    AppMeta,
+    Complaint,
+    ElectricityBill,
+    Landlord,
+    PaymentRecord,
+    RentRecord,
+    Tenant,
+    Transaction,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 TEMPLATES_DIR = BASE_DIR / "templates"
 STATIC_DIR = BASE_DIR / "static"
 DATA_DIR = Path(os.environ["RENT_DATA_DIR"]) if os.environ.get("RENT_DATA_DIR") else BASE_DIR
 UPLOAD_VIDEO_DIR = DATA_DIR / "uploads" / "videos"
+UPLOAD_SCREENSHOT_DIR = DATA_DIR / "uploads" / "screenshots"
+UPLOAD_QR_DIR = DATA_DIR / "uploads" / "qr"
 
-for _dir in (TEMPLATES_DIR, STATIC_DIR, UPLOAD_VIDEO_DIR):
+for _dir in (TEMPLATES_DIR, STATIC_DIR, UPLOAD_VIDEO_DIR, UPLOAD_SCREENSHOT_DIR, UPLOAD_QR_DIR):
     _dir.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".webm"}
@@ -53,9 +69,21 @@ ALLOWED_UPLOAD_CONTENT_TYPES = {
     "application/octet-stream",
 }
 MAX_VIDEO_SIZE_BYTES = 50 * 1024 * 1024  # 50 MB
+ALLOWED_SCREENSHOT_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+SCREENSHOT_MIME_BY_EXT = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+}
+MAX_SCREENSHOT_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_QR_SIZE_BYTES = 5 * 1024 * 1024  # 5 MB
 ALLOWED_URGENCIES = {"Low", "Medium", "High", "Urgent"}
 ALLOWED_COMPLAINT_STATUSES = {"Open", "In Progress", "Resolved"}
 ALLOWED_PAYMENT_MODES = {"UPI", "Cash", "Bank Transfer", "Adjustment"}
+ALLOWED_TRANSACTION_STATUSES = {"Pending Verification", "Approved/Paid", "Rejected"}
+UTR_PATTERN = re.compile(r"^\d{12}$")
+UPI_ID_PATTERN = re.compile(r"^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9._-]{2,}$")
 MONTH_PATTERN = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
 
@@ -162,6 +190,93 @@ def build_whatsapp_reminder_url(
     return f"https://wa.me/{wa_phone}?text={encoded_text}"
 
 
+def render_qr_svg(data: str) -> Optional[str]:
+    """Generate a lightweight inline SVG QR code for a UPI deep link."""
+    if qrcode is None or not data:
+        return None
+    qr = qrcode.QRCode(
+        version=None,
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        box_size=1,
+        border=2,
+    )
+    qr.add_data(data)
+    qr.make(fit=True)
+    matrix = qr.get_matrix()
+    size = len(matrix)
+    paths = []
+    for y, row in enumerate(matrix):
+        for x, cell in enumerate(row):
+            if cell:
+                paths.append(f"M{x},{y}h1v1h-1z")
+    d_attr = "".join(paths)
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}" '
+        f'class="w-44 h-44 mx-auto rounded-lg" shape-rendering="crispEdges" role="img" '
+        f'aria-label="Scan UPI QR Code">'
+        f'<rect width="{size}" height="{size}" fill="#ffffff"/>'
+        f'<path d="{d_attr}" fill="#0f172a"/>'
+        f"</svg>"
+    )
+
+
+def build_upi_payment_data(
+    landlord: Optional[Landlord],
+    tenant: Tenant,
+    rent: RentRecord,
+) -> dict:
+    """Build URL-encoded UPI deep links (generic + GPay/PhonePe/Paytm) and QR fallback."""
+    upi_id = (landlord.upi_id or "").strip() if landlord else ""
+    account_name = (
+        (landlord.upi_account_name or landlord.full_name or "Landlord").strip()
+        if landlord
+        else "Landlord"
+    )
+    static_qr_url = f"/{landlord.upi_qr_path}" if landlord and landlord.upi_qr_path else None
+    payable_amount = round(rent.pending_amount if rent.pending_amount > 0 else rent.total_due, 2)
+    am_str = f"{payable_amount:.2f}"
+    note_str = f"Rent-{tenant.room_number}"
+
+    if not upi_id:
+        return {
+            "configured": False,
+            "upi_id": "",
+            "account_name": account_name,
+            "payable_amount": payable_amount,
+            "payable_amount_inr": format_inr(payable_amount),
+            "note": note_str,
+            "generic_url": None,
+            "gpay_url": None,
+            "phonepe_url": None,
+            "paytm_url": None,
+            "static_qr_url": static_qr_url,
+            "generated_qr_svg": None,
+        }
+
+    query_params = (
+        f"pa={quote(upi_id, safe='')}"
+        f"&pn={quote(account_name, safe='')}"
+        f"&am={quote(am_str, safe='')}"
+        f"&cu=INR"
+        f"&tn={quote(note_str, safe='')}"
+    )
+    generic_url = f"upi://pay?{query_params}"
+    return {
+        "configured": True,
+        "upi_id": upi_id,
+        "account_name": account_name,
+        "payable_amount": payable_amount,
+        "payable_amount_inr": format_inr(payable_amount),
+        "note": note_str,
+        "generic_url": generic_url,
+        "gpay_url": f"tez://upi/pay?{query_params}",
+        "phonepe_url": f"phonepe://pay?{query_params}",
+        "paytm_url": f"paytmmp://pay?{query_params}",
+        "static_qr_url": static_qr_url,
+        "generated_qr_svg": render_qr_svg(generic_url) if payable_amount > 0 else None,
+    }
+
+
 def ensure_rent_record(db: Session, tenant: Tenant, billing_month: str) -> RentRecord:
     """Fetch or create a RentRecord for (tenant, billing_month) synchronized with any ElectricityBill."""
     record = (
@@ -213,17 +328,78 @@ def ensure_month_ledgers(db: Session, billing_month: str) -> list[Tenant]:
     return tenants
 
 
-def safe_remove_video(filename: Optional[str]) -> None:
-    """Delete an uploaded video file inside UPLOAD_VIDEO_DIR safely."""
-    if not filename:
+def safe_remove_upload(base_dir: Path, filename_or_path: Optional[str]) -> None:
+    """Safely remove an uploaded file inside `base_dir` without traversing directories."""
+    if not filename_or_path:
         return
-    clean_name = Path(filename).name
-    target = (UPLOAD_VIDEO_DIR / clean_name).resolve()
+    clean_name = Path(filename_or_path).name
+    target = (base_dir / clean_name).resolve()
     try:
-        if target.parent == UPLOAD_VIDEO_DIR.resolve() and target.is_file():
+        if target.parent == base_dir.resolve() and target.is_file():
             target.unlink()
     except OSError:
         pass
+
+
+def safe_remove_video(filename: Optional[str]) -> None:
+    """Delete an uploaded video file inside UPLOAD_VIDEO_DIR safely."""
+    safe_remove_upload(UPLOAD_VIDEO_DIR, filename)
+
+
+def generate_transaction_id() -> str:
+    """Generate a unique readable Transaction ID (e.g. TXN-20261225-A1B2C3)."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
+    return f"TXN-{stamp}-{uuid.uuid4().hex[:6].upper()}"
+
+
+def validate_utr_number(raw: Optional[str], required: bool = True) -> Optional[str]:
+    """Normalize and validate a 12-digit UTR / Reference number."""
+    cleaned = re.sub(r"[\s-]+", "", raw or "")
+    if not cleaned:
+        if required:
+            raise HTTPException(
+                status_code=400,
+                detail="12-digit UTR / Reference Number is required.",
+            )
+        return None
+    if not UTR_PATTERN.match(cleaned):
+        raise HTTPException(
+            status_code=400,
+            detail="UTR / Reference Number must be exactly 12 digits (e.g. 435912345678).",
+        )
+    return cleaned
+
+
+def create_approved_transaction(
+    db: Session,
+    tenant: Tenant,
+    record: RentRecord,
+    amount_paid: float,
+    payment_mode: str,
+    payment_date: date,
+    utr_number: Optional[str] = None,
+    review_note: Optional[str] = None,
+) -> Transaction:
+    """Insert an Approved/Paid transaction snapshot synchronized with a rent record."""
+    now_utc = datetime.now(timezone.utc)
+    txn = Transaction(
+        transaction_id=generate_transaction_id(),
+        tenant_id=tenant.id,
+        rent_record_id=record.id,
+        billing_month=record.billing_month,
+        base_rent_amount=record.base_rent,
+        electricity_bill_amount=record.electricity_amount,
+        amount_paid=round(amount_paid, 2),
+        utr_number=utr_number,
+        payment_mode=payment_mode,
+        payment_date=payment_date,
+        payment_timestamp=now_utc,
+        status="Approved/Paid",
+        review_note=review_note,
+        reviewed_at=now_utc,
+    )
+    db.add(txn)
+    return txn
 
 
 def serialize_rent_summary(db: Session, billing_month: str) -> dict:
@@ -273,6 +449,8 @@ def seed_initial_data(db: Session) -> None:
             username=admin_username,
             full_name="Rajesh Kumar",
             password_hash=hash_password(admin_password),
+            upi_id="rajesh.rent@okicici",
+            upi_account_name="Rajesh Kumar",
         )
         db.add(landlord)
         db.commit()
@@ -343,17 +521,16 @@ def seed_initial_data(db: Session) -> None:
     rent1.recalculate()
     db.add_all([elec1, rent1])
     db.flush()
-    db.add(
-        PaymentRecord(
-            tenant_id=t1.id,
-            rent_record_id=rent1.id,
-            billing_month=curr_month,
-            amount=15250.0,
-            payment_mode="UPI",
-            payment_date=today,
-            note="Monthly rent + electricity clear",
-        )
+    p1 = PaymentRecord(
+        tenant_id=t1.id,
+        rent_record_id=rent1.id,
+        billing_month=curr_month,
+        amount=15250.0,
+        payment_mode="UPI",
+        payment_date=today,
+        note="Monthly rent + electricity clear",
     )
+    db.add(p1)
 
     # Flat 102: Electricity billed & Partial payment made
     elec2 = ElectricityBill(
@@ -377,19 +554,18 @@ def seed_initial_data(db: Session) -> None:
     rent2.recalculate()
     db.add_all([elec2, rent2])
     db.flush()
-    db.add(
-        PaymentRecord(
-            tenant_id=t2.id,
-            rent_record_id=rent2.id,
-            billing_month=curr_month,
-            amount=7000.0,
-            payment_mode="UPI",
-            payment_date=today,
-            note="Advance partial transfer",
-        )
+    p2 = PaymentRecord(
+        tenant_id=t2.id,
+        rent_record_id=rent2.id,
+        billing_month=curr_month,
+        amount=7000.0,
+        payment_mode="UPI",
+        payment_date=today,
+        note="Advance partial transfer",
     )
+    db.add(p2)
 
-    # Room 204: Pending full rent
+    # Room 204: Pending full rent (with a sample Pending Verification UTR submitted by tenant)
     rent3 = RentRecord(
         tenant_id=t3.id,
         billing_month=curr_month,
@@ -399,6 +575,59 @@ def seed_initial_data(db: Session) -> None:
     )
     rent3.recalculate()
     db.add(rent3)
+    db.flush()
+
+    now_utc = datetime.now(timezone.utc)
+    db.add_all(
+        [
+            Transaction(
+                transaction_id=generate_transaction_id(),
+                tenant_id=t1.id,
+                rent_record_id=rent1.id,
+                billing_month=curr_month,
+                base_rent_amount=t1.monthly_base_rent,
+                electricity_bill_amount=1250.0,
+                amount_paid=15250.0,
+                utr_number="435910284712",
+                payment_mode="UPI",
+                payment_date=today,
+                payment_timestamp=now_utc,
+                status="Approved/Paid",
+                review_note="Verified via GPay statement",
+                reviewed_at=now_utc,
+            ),
+            Transaction(
+                transaction_id=generate_transaction_id(),
+                tenant_id=t2.id,
+                rent_record_id=rent2.id,
+                billing_month=curr_month,
+                base_rent_amount=t2.monthly_base_rent,
+                electricity_bill_amount=950.0,
+                amount_paid=7000.0,
+                utr_number="435918745201",
+                payment_mode="UPI",
+                payment_date=today,
+                payment_timestamp=now_utc,
+                status="Approved/Paid",
+                review_note="Partial UPI installment verified",
+                reviewed_at=now_utc,
+            ),
+            Transaction(
+                transaction_id=generate_transaction_id(),
+                tenant_id=t3.id,
+                rent_record_id=rent3.id,
+                billing_month=curr_month,
+                base_rent_amount=t3.monthly_base_rent,
+                electricity_bill_amount=0.0,
+                amount_paid=9500.0,
+                utr_number="608412398745",
+                payment_mode="UPI",
+                payment_date=today,
+                payment_timestamp=now_utc,
+                status="Pending Verification",
+            ),
+        ]
+    )
 
     # Sample complaints
     db.add_all(
@@ -425,13 +654,65 @@ def seed_initial_data(db: Session) -> None:
     db.commit()
 
 
+def backfill_existing_transactions(db: Session) -> None:
+    """Backfill transactions table from legacy PaymentRecord entries on existing SQLite DBs."""
+    if db.query(Transaction).count() > 0:
+        return
+    legacy_payments = (
+        db.query(PaymentRecord)
+        .options(joinedload(PaymentRecord.rent_record))
+        .filter(PaymentRecord.amount > 0)
+        .all()
+    )
+    if not legacy_payments:
+        return
+    for p in legacy_payments:
+        rec = p.rent_record
+        base_amt = rec.base_rent if rec else 0.0
+        elec_amt = rec.electricity_amount if rec else 0.0
+        db.add(
+            Transaction(
+                transaction_id=generate_transaction_id(),
+                tenant_id=p.tenant_id,
+                rent_record_id=p.rent_record_id,
+                billing_month=p.billing_month,
+                base_rent_amount=base_amt,
+                electricity_bill_amount=elec_amt,
+                amount_paid=round(p.amount, 2),
+                payment_mode=p.payment_mode,
+                payment_date=p.payment_date,
+                payment_timestamp=p.created_at or datetime.now(timezone.utc),
+                status="Approved/Paid",
+                review_note=p.note,
+                reviewed_at=p.created_at or datetime.now(timezone.utc),
+            )
+        )
+    db.commit()
+
+
+def ensure_default_landlord_upi(db: Session) -> None:
+    """One-time backfill of demo UPI details on existing landlord rows after schema upgrade."""
+    flag = db.query(AppMeta).filter(AppMeta.key == "default_upi_seeded").first()
+    if flag is not None:
+        return
+    landlord = db.query(Landlord).first()
+    if landlord is not None and not landlord.upi_id:
+        landlord.upi_id = "rajesh.rent@okicici"
+        landlord.upi_account_name = landlord.upi_account_name or landlord.full_name
+    db.add(AppMeta(key="default_upi_seeded", value="1"))
+    db.commit()
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     """Initialize SQLite tables and one-time sample data on startup."""
     Base.metadata.create_all(bind=engine)
+    ensure_sqlite_schema_updates()
     db = SessionLocal()
     try:
         seed_initial_data(db)
+        ensure_default_landlord_upi(db)
+        backfill_existing_transactions(db)
     finally:
         db.close()
     yield
@@ -486,7 +767,13 @@ class PaymentUpdatePayload(BaseModel):
     amount: Optional[float] = Field(None, ge=0)
     payment_mode: str = Field("UPI", max_length=30)
     payment_date: Optional[date] = None
+    utr_number: Optional[str] = Field(None, max_length=30)
     note: Optional[str] = Field(None, max_length=255)
+
+
+class TransactionStatusPayload(BaseModel):
+    status: str
+    review_note: Optional[str] = Field(None, max_length=255)
 
 
 class ElectricityPayload(BaseModel):
@@ -682,11 +969,19 @@ def landlord_dashboard(
         .all()
     )
 
+    pending_verification_count = (
+        db.query(Transaction)
+        .filter(Transaction.status == "Pending Verification")
+        .count()
+    )
+    landlord_profile = db.query(Landlord).filter(Landlord.id == user["user_id"]).first()
+
     return templates.TemplateResponse(
         request,
         "landlord_dashboard.html",
         {
             "user": user,
+            "landlord_profile": landlord_profile,
             "selected_month": selected_month,
             "month_options": month_options,
             "summary": summary,
@@ -694,7 +989,95 @@ def landlord_dashboard(
             "tenants": tenants,
             "recent_bills": recent_bills,
             "complaints": complaints,
+            "pending_verification_count": pending_verification_count,
             "today_iso": date.today().isoformat(),
+        },
+    )
+
+
+@app.get("/landlord/transactions", response_class=HTMLResponse)
+def landlord_transactions_page(
+    request: Request,
+    q: Optional[str] = None,
+    month: Optional[str] = None,
+    status_filter: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
+    """Render the Landlord Transaction History page across all tenants with filters."""
+    user = get_session_user(request)
+    if not user:
+        return RedirectResponse(url="/login?role=landlord", status_code=status.HTTP_303_SEE_OTHER)
+    if user["role"] != "landlord":
+        return RedirectResponse(url="/tenant", status_code=status.HTTP_303_SEE_OTHER)
+
+    cleaned_q = (q or "").strip()
+    cleaned_month = (month or "").strip()
+    if cleaned_month:
+        cleaned_month = validate_month_str(cleaned_month)
+
+    raw_status = (status_filter or "").strip()
+    normalized_status = "Approved/Paid" if raw_status == "Paid" else raw_status
+    if normalized_status and normalized_status not in ALLOWED_TRANSACTION_STATUSES:
+        normalized_status = ""
+
+    query = (
+        db.query(Transaction)
+        .join(Tenant, Transaction.tenant_id == Tenant.id)
+        .options(joinedload(Transaction.tenant))
+    )
+    if cleaned_q:
+        like_term = f"%{cleaned_q}%"
+        query = query.filter(
+            or_(
+                Tenant.full_name.ilike(like_term),
+                Tenant.room_number.ilike(like_term),
+                Transaction.utr_number.ilike(like_term),
+                Transaction.transaction_id.ilike(like_term),
+            )
+        )
+    if cleaned_month:
+        query = query.filter(Transaction.billing_month == cleaned_month)
+    if normalized_status:
+        query = query.filter(Transaction.status == normalized_status)
+
+    transactions = query.order_by(desc(Transaction.payment_timestamp), desc(Transaction.id)).all()
+
+    approved_total = round(
+        sum(t.amount_paid for t in transactions if t.status == "Approved/Paid"), 2
+    )
+    approved_count = sum(1 for t in transactions if t.status == "Approved/Paid")
+    pending_total = round(
+        sum(t.amount_paid for t in transactions if t.status == "Pending Verification"), 2
+    )
+    pending_count = sum(1 for t in transactions if t.status == "Pending Verification")
+    rejected_count = sum(1 for t in transactions if t.status == "Rejected")
+
+    global_pending_verification = (
+        db.query(Transaction)
+        .filter(Transaction.status == "Pending Verification")
+        .count()
+    )
+    month_options = build_month_options(db, current_month_str())
+
+    return templates.TemplateResponse(
+        request,
+        "landlord_transactions.html",
+        {
+            "user": user,
+            "transactions": transactions,
+            "month_options": month_options,
+            "filter_q": cleaned_q,
+            "filter_month": cleaned_month,
+            "filter_status": raw_status,
+            "pending_verification_count": global_pending_verification,
+            "txn_summary": {
+                "total_count": len(transactions),
+                "approved_total_inr": format_inr(approved_total),
+                "approved_count": approved_count,
+                "pending_total_inr": format_inr(pending_total),
+                "pending_count": pending_count,
+                "rejected_count": rejected_count,
+            },
         },
     )
 
@@ -759,6 +1142,14 @@ def tenant_portal(
 
     total_outstanding_all_months = round(sum(r.pending_amount for r in all_rents), 2)
     pending_months = [r for r in all_rents if r.status == "Pending" and r.pending_amount > 0]
+    transactions = (
+        db.query(Transaction)
+        .filter(Transaction.tenant_id == tenant.id)
+        .order_by(desc(Transaction.payment_timestamp), desc(Transaction.id))
+        .all()
+    )
+    landlord = db.query(Landlord).first()
+    upi_data = build_upi_payment_data(landlord, tenant, current_rent)
 
     return templates.TemplateResponse(
         request,
@@ -773,9 +1164,12 @@ def tenant_portal(
             "all_rents": all_rents,
             "all_elecs": all_elecs,
             "payments": payments,
+            "transactions": transactions,
             "complaints": complaints,
             "total_outstanding_all_months": total_outstanding_all_months,
             "pending_months": pending_months,
+            "upi_data": upi_data,
+            "today_iso": date.today().isoformat(),
         },
     )
 
@@ -897,12 +1291,15 @@ def delete_tenant(
         raise HTTPException(status_code=404, detail="Tenant not found")
 
     video_files = [c.video_filename for c in tenant.complaints if c.video_filename]
+    screenshot_files = [t.screenshot_path for t in tenant.transactions if t.screenshot_path]
     name = tenant.full_name
     db.delete(tenant)
     db.commit()
 
     for vf in video_files:
         safe_remove_video(vf)
+    for sf in screenshot_files:
+        safe_remove_upload(UPLOAD_SCREENSHOT_DIR, sf)
 
     return {"message": f"Deleted tenant {name}"}
 
@@ -924,6 +1321,7 @@ def update_rent_payment(
     if mode not in ALLOWED_PAYMENT_MODES:
         mode = "UPI"
     pay_date = payload.payment_date or date.today()
+    utr_clean = validate_utr_number(payload.utr_number, required=False)
 
     record = ensure_rent_record(db, tenant, billing_month)
     old_paid = record.amount_paid
@@ -943,6 +1341,16 @@ def update_rent_payment(
                     note=payload.note or "Marked as Paid (Clear)",
                 )
             )
+            create_approved_transaction(
+                db,
+                tenant=tenant,
+                record=record,
+                amount_paid=delta,
+                payment_mode=mode,
+                payment_date=pay_date,
+                utr_number=utr_clean,
+                review_note=payload.note or "Marked as Paid (Clear)",
+            )
         record.last_payment_date = pay_date
     elif payload.action == "add_payment":
         if payload.amount is None or payload.amount <= 0:
@@ -960,6 +1368,16 @@ def update_rent_payment(
                 payment_date=pay_date,
                 note=payload.note or "Partial / installment payment",
             )
+        )
+        create_approved_transaction(
+            db,
+            tenant=tenant,
+            record=record,
+            amount_paid=added,
+            payment_mode=mode,
+            payment_date=pay_date,
+            utr_number=utr_clean,
+            review_note=payload.note or "Partial / installment payment",
         )
     elif payload.action == "set_paid":
         if payload.amount is None or payload.amount < 0:
@@ -980,6 +1398,17 @@ def update_rent_payment(
                     note=payload.note or "Manual paid amount adjustment",
                 )
             )
+            if delta > 0:
+                create_approved_transaction(
+                    db,
+                    tenant=tenant,
+                    record=record,
+                    amount_paid=delta,
+                    payment_mode=mode,
+                    payment_date=pay_date,
+                    utr_number=utr_clean,
+                    review_note=payload.note or "Manual paid amount update",
+                )
 
     if payload.note:
         record.notes = payload.note.strip()
@@ -1244,7 +1673,232 @@ def delete_complaint(
     return {"message": "Complaint removed"}
 
 
+async def _save_validated_upload(
+    upload: UploadFile,
+    dest_dir: Path,
+    allowed_exts: set[str],
+    mime_by_ext: dict[str, str],
+    max_bytes: int,
+    allowed_mime_prefix: str,
+    kind_label: str,
+) -> tuple[str, str, str, int]:
+    """Stream an uploaded file safely to `dest_dir` with extension, MIME, and size validation."""
+    original_name = Path(upload.filename or "").name
+    ext = Path(original_name).suffix.lower()
+    if ext not in allowed_exts:
+        allowed_str = ", ".join(sorted(allowed_exts))
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported {kind_label} format. Please upload {allowed_str} files only.",
+        )
+
+    content_type = (upload.content_type or "application/octet-stream").lower().split(";")[0].strip()
+    if content_type != "application/octet-stream" and not content_type.startswith(allowed_mime_prefix):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid MIME type for {kind_label} upload.",
+        )
+
+    stored_filename = f"{uuid.uuid4().hex}{ext}"
+    dest_path = dest_dir / stored_filename
+    stored_mime = mime_by_ext.get(ext, content_type)
+    size_acc = 0
+
+    try:
+        with open(dest_path, "wb") as out_fh:
+            while True:
+                chunk = await upload.read(1024 * 1024)
+                if not chunk:
+                    break
+                size_acc += len(chunk)
+                if size_acc > max_bytes:
+                    max_mb = max_bytes // (1024 * 1024)
+                    raise HTTPException(
+                        status_code=getattr(status, "HTTP_413_CONTENT_TOO_LARGE", 413),
+                        detail=f"{kind_label.capitalize()} file exceeds the {max_mb} MB size limit.",
+                    )
+                out_fh.write(chunk)
+        if size_acc == 0:
+            raise HTTPException(status_code=400, detail=f"Uploaded {kind_label} file is empty.")
+        return stored_filename, original_name, stored_mime, size_acc
+    except HTTPException:
+        safe_remove_upload(dest_dir, stored_filename)
+        raise
+    except Exception as exc:
+        safe_remove_upload(dest_dir, stored_filename)
+        raise HTTPException(status_code=500, detail=f"Failed to store {kind_label} upload") from exc
+    finally:
+        await upload.close()
+
+
+@app.patch("/api/transactions/{txn_id}/status")
+def update_transaction_status(
+    txn_id: int,
+    payload: TransactionStatusPayload,
+    db: Session = Depends(get_db),
+    _user: dict = Depends(require_landlord),
+):
+    """Approve or Reject a tenant-submitted transaction and synchronize RentRecord balance."""
+    txn = (
+        db.query(Transaction)
+        .options(joinedload(Transaction.tenant))
+        .filter(Transaction.id == txn_id)
+        .first()
+    )
+    if txn is None:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+
+    if payload.status not in {"Approved/Paid", "Rejected"}:
+        raise HTTPException(
+            status_code=400,
+            detail="Status must be 'Approved/Paid' or 'Rejected'",
+        )
+
+    old_status = txn.status
+    new_status = payload.status
+    if old_status == new_status:
+        raise HTTPException(status_code=400, detail=f"Transaction is already {new_status}")
+
+    record = ensure_rent_record(db, txn.tenant, txn.billing_month)
+    txn.rent_record_id = record.id
+
+    if new_status == "Approved/Paid":
+        record.amount_paid = round(record.amount_paid + txn.amount_paid, 2)
+        record.last_payment_date = txn.payment_date
+        record.recalculate()
+        db.add(
+            PaymentRecord(
+                tenant_id=txn.tenant_id,
+                rent_record_id=record.id,
+                billing_month=txn.billing_month,
+                amount=txn.amount_paid,
+                payment_mode=txn.payment_mode,
+                payment_date=txn.payment_date,
+                note=f"Approved UTR {txn.utr_number or txn.transaction_id}",
+            )
+        )
+    elif new_status == "Rejected" and old_status == "Approved/Paid":
+        record.amount_paid = round(max(0.0, record.amount_paid - txn.amount_paid), 2)
+        record.recalculate()
+        db.add(
+            PaymentRecord(
+                tenant_id=txn.tenant_id,
+                rent_record_id=record.id,
+                billing_month=txn.billing_month,
+                amount=-txn.amount_paid,
+                payment_mode="Adjustment",
+                payment_date=date.today(),
+                note=f"Reversal for rejected {txn.transaction_id}",
+            )
+        )
+
+    txn.status = new_status
+    txn.reviewed_at = datetime.now(timezone.utc)
+    if payload.review_note is not None:
+        txn.review_note = payload.review_note.strip() or None
+
+    db.commit()
+    db.refresh(txn)
+    return {
+        "message": f"Transaction {txn.transaction_id} marked as {txn.status}",
+        "transaction": {
+            "id": txn.id,
+            "transaction_id": txn.transaction_id,
+            "status": txn.status,
+            "review_note": txn.review_note or "",
+        },
+        "rent_status": record.status,
+        "pending_amount": record.pending_amount,
+    }
+
+
 # ---------- Tenant API Routes ----------
+
+
+@app.post("/api/tenant/payments", status_code=status.HTTP_201_CREATED)
+async def submit_tenant_payment(
+    billing_month: str = Form(...),
+    amount_paid: float = Form(...),
+    utr_number: str = Form(...),
+    payment_mode: str = Form("UPI"),
+    payment_date: Optional[date] = Form(None),
+    screenshot: Optional[UploadFile] = File(None),
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_tenant),
+):
+    """Allow an authenticated tenant to submit payment proof (12-digit UTR + optional screenshot)."""
+    tenant = db.query(Tenant).filter(Tenant.id == user["user_id"]).first()
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Tenant account not found")
+
+    cleaned_month = validate_month_str(billing_month)
+    if amount_paid <= 0:
+        raise HTTPException(status_code=400, detail="Payment amount must be greater than ₹0")
+
+    utr_clean = validate_utr_number(utr_number, required=True)
+    duplicate_utr = (
+        db.query(Transaction)
+        .filter(
+            Transaction.utr_number == utr_clean,
+            Transaction.status.in_(["Pending Verification", "Approved/Paid"]),
+        )
+        .first()
+    )
+    if duplicate_utr is not None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"UTR {utr_clean} has already been submitted ({duplicate_utr.transaction_id}).",
+        )
+
+    mode = payment_mode.strip() or "UPI"
+    if mode not in {"UPI", "Bank Transfer", "Cash"}:
+        mode = "UPI"
+    pay_date = payment_date or date.today()
+
+    stored_screenshot_path: Optional[str] = None
+    if screenshot is not None and screenshot.filename:
+        stored_name, _, _, _ = await _save_validated_upload(
+            screenshot,
+            UPLOAD_SCREENSHOT_DIR,
+            ALLOWED_SCREENSHOT_EXTENSIONS,
+            SCREENSHOT_MIME_BY_EXT,
+            MAX_SCREENSHOT_SIZE_BYTES,
+            "image/",
+            "screenshot",
+        )
+        stored_screenshot_path = f"uploads/screenshots/{stored_name}"
+
+    rent_record = ensure_rent_record(db, tenant, cleaned_month)
+    now_utc = datetime.now(timezone.utc)
+    txn = Transaction(
+        transaction_id=generate_transaction_id(),
+        tenant_id=tenant.id,
+        rent_record_id=rent_record.id,
+        billing_month=cleaned_month,
+        base_rent_amount=rent_record.base_rent,
+        electricity_bill_amount=rent_record.electricity_amount,
+        amount_paid=round(amount_paid, 2),
+        utr_number=utr_clean,
+        screenshot_path=stored_screenshot_path,
+        payment_mode=mode,
+        payment_date=pay_date,
+        payment_timestamp=now_utc,
+        status="Pending Verification",
+    )
+    db.add(txn)
+    db.commit()
+    db.refresh(txn)
+
+    return {
+        "message": f"Payment proof submitted ({txn.transaction_id}) — Pending Landlord verification.",
+        "transaction": {
+            "id": txn.id,
+            "transaction_id": txn.transaction_id,
+            "utr_number": txn.utr_number,
+            "status": txn.status,
+            "screenshot_url": f"/{txn.screenshot_path}" if txn.screenshot_path else None,
+        },
+    }
 
 
 @app.post("/api/tenant/complaints", status_code=status.HTTP_201_CREATED)
@@ -1278,50 +1932,15 @@ async def submit_tenant_complaint(
     total_size: Optional[int] = None
 
     if video is not None and video.filename:
-        original_name = Path(video.filename).name
-        ext = Path(original_name).suffix.lower()
-        if ext not in ALLOWED_VIDEO_EXTENSIONS:
-            raise HTTPException(
-                status_code=400,
-                detail="Unsupported video format. Please upload .mp4, .mov, or .webm files only.",
-            )
-
-        content_type = (video.content_type or "application/octet-stream").lower().split(";")[0].strip()
-        if content_type not in ALLOWED_UPLOAD_CONTENT_TYPES and not content_type.startswith("video/"):
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid file MIME type. Only video uploads (.mp4, .mov, .webm) are permitted.",
-            )
-
-        stored_filename = f"{uuid.uuid4().hex}{ext}"
-        dest_path = UPLOAD_VIDEO_DIR / stored_filename
-        stored_mime = VIDEO_MIME_BY_EXT.get(ext, "video/mp4")
-
-        size_acc = 0
-        try:
-            with open(dest_path, "wb") as out_fh:
-                while True:
-                    chunk = await video.read(1024 * 1024)  # 1 MB chunks
-                    if not chunk:
-                        break
-                    size_acc += len(chunk)
-                    if size_acc > MAX_VIDEO_SIZE_BYTES:
-                        raise HTTPException(
-                            status_code=getattr(status, "HTTP_413_CONTENT_TOO_LARGE", 413),
-                            detail="Video file exceeds the 50 MB size limit.",
-                        )
-                    out_fh.write(chunk)
-            if size_acc == 0:
-                raise HTTPException(status_code=400, detail="Uploaded video file is empty.")
-            total_size = size_acc
-        except HTTPException:
-            safe_remove_video(stored_filename)
-            raise
-        except Exception as exc:
-            safe_remove_video(stored_filename)
-            raise HTTPException(status_code=500, detail="Failed to store video upload") from exc
-        finally:
-            await video.close()
+        stored_filename, original_name, stored_mime, total_size = await _save_validated_upload(
+            video,
+            UPLOAD_VIDEO_DIR,
+            ALLOWED_VIDEO_EXTENSIONS,
+            VIDEO_MIME_BY_EXT,
+            MAX_VIDEO_SIZE_BYTES,
+            "video/",
+            "video",
+        )
 
     complaint = Complaint(
         tenant_id=tenant.id,
@@ -1440,4 +2059,195 @@ def stream_complaint_video(
         status_code=200,
         media_type=media_type,
         headers=headers,
+    )
+
+
+# ---------- Protected Payment Screenshot & Printable Receipt Routes ----------
+
+
+@app.get("/uploads/screenshots/{filename}")
+def view_payment_screenshot(
+    filename: str,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Serve uploaded payment screenshot safely to Landlord or owning Tenant."""
+    user = get_session_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Authentication required to view screenshot")
+
+    clean_name = Path(filename).name
+    if clean_name != filename:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+
+    file_path = (UPLOAD_SCREENSHOT_DIR / clean_name).resolve()
+    if file_path.parent != UPLOAD_SCREENSHOT_DIR.resolve() or not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Screenshot not found")
+
+    if user["role"] == "tenant":
+        owns_img = (
+            db.query(Transaction)
+            .filter(
+                Transaction.tenant_id == user["user_id"],
+                Transaction.screenshot_path == f"uploads/screenshots/{clean_name}",
+            )
+            .first()
+        )
+        if not owns_img:
+            raise HTTPException(status_code=403, detail="Access denied")
+    elif user["role"] != "landlord":
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    media_type = SCREENSHOT_MIME_BY_EXT.get(file_path.suffix.lower(), "application/octet-stream")
+    return FileResponse(
+        path=file_path,
+        media_type=media_type,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
+@app.post("/api/landlord/upi-settings")
+async def update_landlord_upi_settings(
+    upi_id: str = Form(...),
+    upi_account_name: str = Form(...),
+    remove_qr: str = Form("false"),
+    qr_image: Optional[UploadFile] = File(None),
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_landlord),
+):
+    """Save Landlord UPI ID, account holder name, and optional static QR code image."""
+    landlord = db.query(Landlord).filter(Landlord.id == user["user_id"]).first()
+    if landlord is None:
+        raise HTTPException(status_code=404, detail="Landlord account not found")
+
+    cleaned_upi = upi_id.strip()
+    cleaned_name = upi_account_name.strip()
+    if not UPI_ID_PATTERN.match(cleaned_upi):
+        raise HTTPException(
+            status_code=400,
+            detail="Please enter a valid UPI ID (e.g. name@okicici or 9876543210@ybl).",
+        )
+    if len(cleaned_name) < 2:
+        raise HTTPException(status_code=400, detail="Account holder name is required.")
+
+    old_qr_path = landlord.upi_qr_path
+    if remove_qr.lower() == "true":
+        landlord.upi_qr_path = None
+        safe_remove_upload(UPLOAD_QR_DIR, old_qr_path)
+        old_qr_path = None
+
+    if qr_image is not None and qr_image.filename:
+        stored_name, _, _, _ = await _save_validated_upload(
+            qr_image,
+            UPLOAD_QR_DIR,
+            ALLOWED_SCREENSHOT_EXTENSIONS,
+            SCREENSHOT_MIME_BY_EXT,
+            MAX_QR_SIZE_BYTES,
+            "image/",
+            "QR code",
+        )
+        landlord.upi_qr_path = f"uploads/qr/{stored_name}"
+        if old_qr_path:
+            safe_remove_upload(UPLOAD_QR_DIR, old_qr_path)
+
+    landlord.upi_id = cleaned_upi
+    landlord.upi_account_name = cleaned_name
+    db.commit()
+    db.refresh(landlord)
+
+    return {
+        "message": "UPI & QR payment settings saved successfully",
+        "upi_id": landlord.upi_id,
+        "upi_account_name": landlord.upi_account_name,
+        "qr_url": f"/{landlord.upi_qr_path}" if landlord.upi_qr_path else None,
+    }
+
+
+@app.get("/uploads/qr/{filename}")
+def view_landlord_qr_image(
+    filename: str,
+    request: Request,
+):
+    """Serve Landlord's uploaded static UPI QR code image to authenticated users."""
+    user = get_session_user(request)
+    if not user or user["role"] not in {"landlord", "tenant"}:
+        raise HTTPException(status_code=401, detail="Authentication required to view QR code")
+
+    clean_name = Path(filename).name
+    if clean_name != filename:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+
+    file_path = (UPLOAD_QR_DIR / clean_name).resolve()
+    if file_path.parent != UPLOAD_QR_DIR.resolve() or not file_path.is_file():
+        raise HTTPException(status_code=404, detail="QR image not found")
+
+    media_type = SCREENSHOT_MIME_BY_EXT.get(file_path.suffix.lower(), "application/octet-stream")
+    return FileResponse(
+        path=file_path,
+        media_type=media_type,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
+@app.get("/receipts/{transaction_id}", response_class=HTMLResponse)
+def view_payment_receipt(
+    transaction_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Render a clean printable/downloadable payment receipt for an Approved/Paid transaction."""
+    user = get_session_user(request)
+    if not user:
+        return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
+
+    txn = (
+        db.query(Transaction)
+        .options(joinedload(Transaction.tenant))
+        .filter(Transaction.transaction_id == transaction_id)
+        .first()
+    )
+    if txn is None and transaction_id.isdigit():
+        txn = (
+            db.query(Transaction)
+            .options(joinedload(Transaction.tenant))
+            .filter(Transaction.id == int(transaction_id))
+            .first()
+        )
+    if txn is None:
+        raise HTTPException(status_code=404, detail="Receipt transaction not found")
+
+    if user["role"] == "tenant" and txn.tenant_id != user["user_id"]:
+        raise HTTPException(status_code=403, detail="Access denied to another tenant's receipt")
+    if user["role"] not in {"landlord", "tenant"}:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    if txn.status != "Approved/Paid":
+        raise HTTPException(
+            status_code=400,
+            detail="Payment receipt is only available for Approved/Paid transactions.",
+        )
+
+    elec_bill = (
+        db.query(ElectricityBill)
+        .filter(
+            ElectricityBill.tenant_id == txn.tenant_id,
+            ElectricityBill.billing_month == txn.billing_month,
+        )
+        .first()
+    )
+    landlord = db.query(Landlord).first()
+    back_url = "/landlord/transactions" if user["role"] == "landlord" else "/tenant#payment-history-section"
+
+    return templates.TemplateResponse(
+        request,
+        "receipt.html",
+        {
+            "user": user,
+            "txn": txn,
+            "tenant": txn.tenant,
+            "elec_bill": elec_bill,
+            "landlord_name": landlord.full_name if landlord else "Landlord",
+            "back_url": back_url,
+            "total_billed": round(txn.base_rent_amount + txn.electricity_bill_amount, 2),
+        },
     )

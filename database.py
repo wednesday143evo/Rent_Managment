@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from typing import Generator
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker, Session
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -40,6 +40,23 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 class Base(DeclarativeBase):
     """Base declarative class for all ORM models."""
+
+
+def ensure_sqlite_schema_updates() -> None:
+    """Safely add newly introduced nullable columns on existing SQLite databases."""
+    if not IS_SQLITE:
+        return
+    with engine.begin() as conn:
+        cols = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(landlords)")).fetchall()
+        }
+        if "upi_id" not in cols:
+            conn.execute(text("ALTER TABLE landlords ADD COLUMN upi_id VARCHAR(120)"))
+        if "upi_account_name" not in cols:
+            conn.execute(text("ALTER TABLE landlords ADD COLUMN upi_account_name VARCHAR(120)"))
+        if "upi_qr_path" not in cols:
+            conn.execute(text("ALTER TABLE landlords ADD COLUMN upi_qr_path VARCHAR(255)"))
 
 
 def get_db() -> Generator[Session, None, None]:

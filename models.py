@@ -34,7 +34,7 @@ class AppMeta(Base):
 
 
 class Landlord(Base):
-    """Landlord / Admin account."""
+    """Landlord / Admin account and UPI payment collection details."""
 
     __tablename__ = "landlords"
 
@@ -42,6 +42,9 @@ class Landlord(Base):
     username: Mapped[str] = mapped_column(String(80), unique=True, nullable=False, index=True)
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    upi_id: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    upi_account_name: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    upi_qr_path: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -79,6 +82,11 @@ class Tenant(Base):
         back_populates="tenant",
         cascade="all, delete-orphan",
         order_by="desc(PaymentRecord.created_at)",
+    )
+    transactions: Mapped[list["Transaction"]] = relationship(
+        back_populates="tenant",
+        cascade="all, delete-orphan",
+        order_by="desc(Transaction.payment_timestamp)",
     )
     complaints: Mapped[list["Complaint"]] = relationship(
         back_populates="tenant",
@@ -176,6 +184,38 @@ class PaymentRecord(Base):
 
     tenant: Mapped["Tenant"] = relationship(back_populates="payments")
     rent_record: Mapped["RentRecord"] = relationship(back_populates="payments")
+
+
+class Transaction(Base):
+    """Complete payment transaction ledger with UTR verification, screenshots, and approval status."""
+
+    __tablename__ = "transactions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    transaction_id: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    tenant_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    rent_record_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("rent_records.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    billing_month: Mapped[str] = mapped_column(String(7), nullable=False, index=True)
+    base_rent_amount: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    electricity_bill_amount: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    amount_paid: Mapped[float] = mapped_column(Float, nullable=False)
+    utr_number: Mapped[Optional[str]] = mapped_column(String(30), nullable=True, index=True)
+    screenshot_path: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    payment_mode: Mapped[str] = mapped_column(String(30), nullable=False, default="UPI")
+    payment_date: Mapped[date] = mapped_column(Date, nullable=False)
+    payment_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    status: Mapped[str] = mapped_column(
+        String(30), nullable=False, default="Pending Verification", index=True
+    )
+    review_note: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="transactions")
 
 
 class Complaint(Base):

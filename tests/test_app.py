@@ -22,6 +22,10 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     test_db_path = tmp_path / "test_rent.db"
     test_upload_dir = tmp_path / "uploads" / "videos"
     test_upload_dir.mkdir(parents=True, exist_ok=True)
+    test_ss_dir = tmp_path / "uploads" / "screenshots"
+    test_ss_dir.mkdir(parents=True, exist_ok=True)
+    test_qr_dir = tmp_path / "uploads" / "qr"
+    test_qr_dir.mkdir(parents=True, exist_ok=True)
 
     test_engine = create_engine(
         f"sqlite:///{test_db_path.as_posix()}",
@@ -41,6 +45,8 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(main, "engine", test_engine)
     monkeypatch.setattr(main, "SessionLocal", TestingSessionLocal)
     monkeypatch.setattr(main, "UPLOAD_VIDEO_DIR", test_upload_dir)
+    monkeypatch.setattr(main, "UPLOAD_SCREENSHOT_DIR", test_ss_dir)
+    monkeypatch.setattr(main, "UPLOAD_QR_DIR", test_qr_dir)
 
     def override_get_db():
         db = TestingSessionLocal()
@@ -494,5 +500,208 @@ def test_whatsapp_reminder_links_and_tenant_in_app_notifications(client: TestCli
     assert "Rent Due Alert" in aarav_next
     aarav_curr_after = client.get(f"/tenant?month={month}").text
     assert "Outstanding from Other Month(s)" in aarav_curr_after
+
+
+def test_payment_transactions_utr_screenshots_filters_and_receipts(client: TestClient):
+    """End-to-end test for Transaction History, UTR validation, screenshot access, approval, and receipts."""
+    month = main.current_month_str()
+
+    # 1. Tenant Priya (flat102) submits payment proof for remaining ₹6,450
+    login_tenant(client, "flat102", "tenant123")
+
+    # Reject non-12-digit UTR
+    bad_utr = client.post(
+        "/api/tenant/payments",
+        data={"billing_month": month, "amount_paid": "6450", "utr_number": "12345"},
+    )
+    assert bad_utr.status_code == 400
+    assert "12 digits" in bad_utr.json()["detail"]
+
+    # Reject invalid screenshot file type
+    bad_ss = client.post(
+        "/api/tenant/payments",
+        data={"billing_month": month, "amount_paid": "6450", "utr_number": "998877665544"},
+        files={"screenshot": ("proof.txt", b"hello", "text/plain")},
+    )
+    assert bad_ss.status_code == 400
+
+    # Valid submission with 12-digit UTR + PNG screenshot
+    fake_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + (b"\x00" * 32)
+    ok_sub = client.post(
+        "/api/tenant/payments",
+        data={
+            "billing_month": month,
+            "amount_paid": "6450",
+            "utr_number": "998877665544",
+            "payment_mode": "UPI",
+        },
+        files={"screenshot": ("gpay.png", fake_png, "image/png")},
+    )
+    assert ok_sub.status_code == 201
+    txn_info = ok_sub.json()["transaction"]
+    txn_id = txn_info["id"]
+    txn_code = txn_info["transaction_id"]
+    ss_url = txn_info["screenshot_url"]
+    assert txn_info["status"] == "Pending Verification"
+    assert ss_url.startswith("/uploads/screenshots/")
+
+    # Duplicate active UTR is rejected
+    dup = client.post(
+        "/api/tenant/payments",
+        data={"billing_month": month, "amount_paid": "6450", "utr_number": "998877665544"},
+    )
+    assert dup.status_code == 400
+
+    # Owning tenant can view screenshot & Payment History tab shows UTR + Pending Verification
+    assert client.get(ss_url).status_code == 200
+    portal_html = client.get(f"/tenant?month={month}").text
+    assert "Payment History" in portal_html
+    assert txn_code in portal_html
+    assert "998877665544" in portal_html
+    assert "Pending Verification" in portal_html
+    # Receipt is not allowed while Pending Verification
+    assert client.get(f"/receipts/{txn_code}").status_code == 400
+
+    # Another tenant cannot access Priya's screenshot or receipt
+    login_tenant(client, "flat101", "tenant123")
+    assert client.get(ss_url).status_code == 403
+    assert client.get(f"/receipts/{txn_code}").status_code == 403
+
+    # 2. Landlord Transaction History page + Filters
+    login_landlord(client)
+    assert client.get(ss_url).status_code == 200
+
+    all_txns_html = client.get("/landlord/transactions").text
+    assert txn_code in all_txns_html
+    assert "998877665544" in all_txns_html
+
+    # Filter by Tenant Name / Room Number + Status=Pending Verification
+    filtered_pending = client.get(
+        f"/landlord/transactions?q=Flat+102&month={month}&status_filter=Pending+Verification"
+    ).text
+    assert txn_code in filtered_pending
+    assert "Aarav Sharma" not in filtered_pending
+
+    # Filter by Status=Paid excludes pending submission
+    filtered_paid = client.get(
+        f"/landlord/transactions?q=Flat+102&month={month}&status_filter=Paid"
+    ).text
+    assert txn_code not in filtered_paid
+    assert "435918745201" in filtered_paid
+
+    # 3. Landlord approves Priya's pending transaction -> credits RentRecord & enables Receipt
+    approve_res = client.patch(
+        f"/api/transactions/{txn_id}/status",
+        json={"status": "Approved/Paid", "review_note": "UTR matched in HDFC statement"},
+    )
+    assert approve_res.status_code == 200
+    assert approve_res.json()["transaction"]["status"] == "Approved/Paid"
+    assert approve_res.json()["rent_status"] == "Paid"
+    assert approve_res.json()["pending_amount"] == 0.0
+
+    # Receipt works for both Landlord and owning Tenant
+    landlord_receipt = client.get(f"/receipts/{txn_code}")
+    assert landlord_receipt.status_code == 200
+    assert "Official Payment Receipt" in landlord_receipt.text
+    assert "998877665544" in landlord_receipt.text
+    assert "₹6,450" in landlord_receipt.text
+    assert "₹12,500" in landlord_receipt.text
+    assert "₹950" in landlord_receipt.text
+
+    login_tenant(client, "flat102", "tenant123")
+    tenant_receipt = client.get(f"/receipts/{txn_code}")
+    assert tenant_receipt.status_code == 200
+    assert "View/Print Receipt" in client.get(f"/tenant?month={month}").text
+
+    # 4. Landlord rejects seeded Rohan (room204) pending UTR -> balance stays Pending
+    login_landlord(client)
+    db = main.SessionLocal()
+    try:
+        rohan_txn = (
+            db.query(main.Transaction)
+            .filter(main.Transaction.utr_number == "608412398745")
+            .first()
+        )
+        rohan_txn_id = rohan_txn.id
+        rohan_txn_code = rohan_txn.transaction_id
+    finally:
+        db.close()
+
+    rej_res = client.patch(
+        f"/api/transactions/{rohan_txn_id}/status",
+        json={"status": "Rejected", "review_note": "UTR not credited"},
+    )
+    assert rej_res.status_code == 200
+    assert rej_res.json()["transaction"]["status"] == "Rejected"
+    assert rej_res.json()["pending_amount"] == 9500.0
+
+    filtered_rej = client.get("/landlord/transactions?status_filter=Rejected").text
+    assert rohan_txn_code in filtered_rej
+    assert "UTR not credited" in filtered_rej
+
+
+def test_upi_app_chooser_qr_settings_and_deep_links(client: TestClient):
+    """Verify Direct UPI App deep links, fallback app links, Copy UPI ID, and Landlord static QR upload."""
+    import html
+    from urllib.parse import unquote
+
+    # 1. Default seeded UPI deep link & auto-generated QR SVG on Tenant Portal (Priya, Flat 102, ₹6,450 pending)
+    login_tenant(client, "flat102", "tenant123")
+    raw_html = client.get("/tenant").text
+    portal_html = html.unescape(raw_html)
+    assert "Pay via UPI App" in portal_html
+    assert "Copy UPI ID" in portal_html
+    assert "rajesh.rent@okicici" in portal_html
+    assert "GPay" in portal_html
+    assert "PhonePe" in portal_html
+    assert "Paytm" in portal_html
+    assert "<svg" in portal_html  # Auto-generated QR SVG before landlord uploads a static image
+
+    expected_upi = (
+        "upi://pay?pa=rajesh.rent%40okicici&pn=Rajesh%20Kumar&am=6450.00&cu=INR&tn=Rent-Flat%20102"
+    )
+    assert expected_upi in portal_html
+    assert "tez://upi/pay?pa=rajesh.rent%40okicici" in portal_html
+    assert "phonepe://pay?pa=rajesh.rent%40okicici" in portal_html
+    assert "paytmmp://pay?pa=rajesh.rent%40okicici" in portal_html
+    assert "Submit 12-Digit UTR / Screenshot" in portal_html
+
+    # 2. Landlord updates UPI ID, Account Holder Name, and uploads static QR Code PNG
+    login_landlord(client)
+    bad_upi = client.post(
+        "/api/landlord/upi-settings",
+        data={"upi_id": "invalid_upi", "upi_account_name": "Rajesh Kumar", "remove_qr": "false"},
+    )
+    assert bad_upi.status_code == 400
+
+    fake_qr_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + (b"\x01" * 32)
+    upd_upi = client.post(
+        "/api/landlord/upi-settings",
+        data={
+            "upi_id": "sharma.properties@ybl",
+            "upi_account_name": "Sharma Residency",
+            "remove_qr": "false",
+        },
+        files={"qr_image": ("static_qr.png", fake_qr_png, "image/png")},
+    )
+    assert upd_upi.status_code == 200
+    qr_url = upd_upi.json()["qr_url"]
+    assert qr_url.startswith("/uploads/qr/")
+
+    # Unauthenticated cannot fetch QR; authenticated tenant CAN fetch QR and sees updated deep link
+    client.get("/logout", follow_redirects=False)
+    assert client.get(qr_url).status_code == 401
+
+    login_tenant(client, "flat102", "tenant123")
+    assert client.get(qr_url).status_code == 200
+    updated_portal = html.unescape(client.get("/tenant").text)
+    assert qr_url in updated_portal
+    assert (
+        "upi://pay?pa=sharma.properties%40ybl&pn=Sharma%20Residency&am=6450.00&cu=INR&tn=Rent-Flat%20102"
+        in updated_portal
+    )
+    assert unquote("Sharma%20Residency") == "Sharma Residency"
+
+
 
 

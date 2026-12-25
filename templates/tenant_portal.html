@@ -25,7 +25,31 @@
           </div>
         </div>
 
-        <div class="flex items-center gap-2.5">
+        <nav class="hidden md:flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-sm font-semibold">
+          <a href="#top-rent-section" class="px-3 py-1.5 rounded-lg text-slate-700 hover:bg-white hover:text-emerald-700 hover:shadow-sm transition">
+            Rent Statement
+          </a>
+          <a href="#payment-history-section" class="px-3 py-1.5 rounded-lg text-slate-700 hover:bg-white hover:text-emerald-700 hover:shadow-sm transition flex items-center gap-1.5">
+            Payment History
+            <span class="px-1.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-200 text-slate-700">{{ transactions | length }}</span>
+          </a>
+          <a href="#submit-complaint-section" class="px-3 py-1.5 rounded-lg text-slate-700 hover:bg-white hover:text-emerald-700 hover:shadow-sm transition">
+            Complaints
+          </a>
+        </nav>
+
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            onclick="openTenantPaymentModal()"
+            class="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 text-xs sm:text-sm font-bold shadow-sm transition"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+            </svg>
+            <span>Submit Payment</span>
+          </button>
+
           <select
             aria-label="Billing Month"
             onchange="window.location.href='/tenant?month=' + encodeURIComponent(this.value)"
@@ -43,7 +67,7 @@
             <svg class="w-4 h-4 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
             </svg>
-            <span>Logout</span>
+            <span class="hidden sm:inline">Logout</span>
           </a>
         </div>
       </div>
@@ -138,7 +162,7 @@
     {% endif %}
 
     <!-- Top Status & Breakdown Grid -->
-    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <section id="top-rent-section" class="grid grid-cols-1 lg:grid-cols-12 gap-6">
       <!-- Rent Status + Breakdown Card -->
       <div class="lg:col-span-8 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6">
         <div class="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-slate-200">
@@ -269,12 +293,227 @@
           </dl>
         </div>
 
-        <a
-          href="#submit-complaint-section"
-          class="mt-5 w-full rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold py-2.5 px-4 text-center transition"
-        >
-          Report Maintenance Issue
-        </a>
+        <div class="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2">
+          <a
+            href="#pay-via-upi-section"
+            class="w-full rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold py-2.5 px-4 text-center shadow-sm transition"
+          >
+            Pay via UPI / Submit UTR
+          </a>
+          <a
+            href="#submit-complaint-section"
+            class="w-full rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold py-2.5 px-4 text-center transition"
+          >
+            Report Maintenance Issue
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Direct UPI App Chooser, Static QR Code & Post-Payment UTR Verification -->
+    <section id="pay-via-upi-section" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="p-5 sm:p-6 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-emerald-50/80 via-white to-indigo-50/50">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-200">
+              Instant UPI Payment
+            </span>
+            <span class="text-xs font-semibold text-slate-500">Zero transaction fee</span>
+          </div>
+          <h2 class="text-lg sm:text-xl font-extrabold text-slate-900 mt-1">Pay Rent via UPI App or Scan QR Code</h2>
+          <p class="text-xs sm:text-sm text-slate-500">Tap a UPI button on mobile with the exact due pre-filled, or scan the QR code from your desktop, then submit your 12-digit UTR below.</p>
+        </div>
+
+        <div class="text-left sm:text-right tabular-nums">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
+            {% if current_rent.pending_amount > 0 %}Pending Payable Amount{% else %}Monthly Billed Total{% endif %}
+          </span>
+          <span class="text-2xl font-extrabold {% if current_rent.pending_amount > 0 %}text-emerald-700{% else %}text-slate-700{% endif %}">
+            {{ upi_data.payable_amount_inr }}
+          </span>
+        </div>
+      </div>
+
+      <div class="p-5 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <!-- Left Column: UPI App Chooser + Copy UPI ID + Static QR Code -->
+        <div class="lg:col-span-6 space-y-5">
+          {% if upi_data.configured %}
+          <!-- Landlord UPI ID + Copy Button -->
+          <div class="rounded-2xl border border-slate-200 bg-slate-50 p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Pay To ({{ upi_data.account_name }})</div>
+              <div class="font-mono text-sm sm:text-base font-extrabold text-slate-900 mt-0.5" id="landlord-upi-id-text">{{ upi_data.upi_id }}</div>
+              <div class="text-[11px] text-slate-500 mt-0.5">Note: <span class="font-mono font-semibold text-slate-700">{{ upi_data.note }}</span></div>
+            </div>
+            <button
+              type="button"
+              onclick="copyUpiId()"
+              class="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 px-3.5 py-2 text-xs font-bold shadow-sm transition"
+            >
+              <svg class="w-4 h-4 text-slate-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+              </svg>
+              <span>Copy UPI ID</span>
+            </button>
+          </div>
+
+          <!-- Primary Direct UPI App Chooser Button (Mobile Native Popup) -->
+          <div class="space-y-3">
+            <a
+              id="pay-via-upi-btn"
+              href="{{ upi_data.generic_url }}"
+              class="w-full rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-extrabold py-3.5 px-5 shadow-md shadow-emerald-600/20 transition flex items-center justify-center gap-2.5 text-sm sm:text-base"
+            >
+              <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
+              </svg>
+              <span>Pay via UPI App ({{ upi_data.payable_amount_inr }})</span>
+            </a>
+
+            <!-- Quick-Tap App Fallback Buttons -->
+            <div class="grid grid-cols-3 gap-2.5">
+              <a
+                href="{{ upi_data.gpay_url }}"
+                class="rounded-xl border border-slate-200 bg-white hover:border-blue-400 hover:bg-blue-50/50 py-2.5 px-3 text-center text-xs font-extrabold text-slate-800 transition shadow-sm flex items-center justify-center gap-1.5"
+              >
+                <span class="w-2 h-2 rounded-full bg-blue-500"></span>
+                GPay
+              </a>
+              <a
+                href="{{ upi_data.phonepe_url }}"
+                class="rounded-xl border border-slate-200 bg-white hover:border-purple-400 hover:bg-purple-50/50 py-2.5 px-3 text-center text-xs font-extrabold text-slate-800 transition shadow-sm flex items-center justify-center gap-1.5"
+              >
+                <span class="w-2 h-2 rounded-full bg-purple-600"></span>
+                PhonePe
+              </a>
+              <a
+                href="{{ upi_data.paytm_url }}"
+                class="rounded-xl border border-slate-200 bg-white hover:border-sky-400 hover:bg-sky-50/50 py-2.5 px-3 text-center text-xs font-extrabold text-slate-800 transition shadow-sm flex items-center justify-center gap-1.5"
+              >
+                <span class="w-2 h-2 rounded-full bg-sky-500"></span>
+                Paytm
+              </a>
+            </div>
+            <p class="text-[11px] text-slate-400 text-center">
+              On desktop or if your browser blocks app links, scan the QR code below or copy the UPI ID.
+            </p>
+          </div>
+
+          <!-- Static / Scannable QR Code Panel for Desktop Users -->
+          <div class="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-center space-y-2.5">
+            <div class="text-xs font-bold uppercase tracking-wider text-slate-600">
+              {% if upi_data.static_qr_url %}Landlord Static UPI QR Code{% else %}Scan &amp; Pay QR Code ({{ upi_data.payable_amount_inr }}){% endif %}
+            </div>
+            {% if upi_data.static_qr_url %}
+              <img
+                src="{{ upi_data.static_qr_url }}"
+                alt="Landlord Static UPI QR Code"
+                class="w-44 h-44 mx-auto rounded-xl border border-slate-200 bg-white object-contain p-1.5 shadow-sm"
+              />
+            {% elif upi_data.generated_qr_svg %}
+              <div class="inline-block p-2 rounded-xl border border-slate-200 bg-white shadow-sm">
+                {{ upi_data.generated_qr_svg | safe }}
+              </div>
+            {% else %}
+              <p class="text-xs text-slate-500 py-4">No payable QR needed when balance is ₹0.</p>
+            {% endif %}
+            <div class="text-[11px] text-slate-500">
+              Scan with GPay, PhonePe, Paytm, or any BHIM UPI app
+            </div>
+          </div>
+          {% else %}
+          <div class="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
+            Landlord has not configured a UPI ID yet. Please ask your landlord to add their UPI details in <strong>UPI &amp; QR Settings</strong>.
+          </div>
+          {% endif %}
+        </div>
+
+        <!-- Right Column (Directly Below Payment Buttons on Mobile): Post-Payment Verification Form -->
+        <div id="post-payment-form-box" class="lg:col-span-6 rounded-2xl border border-slate-200 bg-slate-50/60 p-5 space-y-4">
+          <div>
+            <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+              Step 2 &bull; Post-Payment Verification
+            </span>
+            <h3 class="text-base font-extrabold text-slate-900 mt-1.5">Submit 12-Digit UTR / Screenshot</h3>
+            <p class="text-xs text-slate-500">Completed your UPI transfer? Submit your 12-digit UTR number or payment screenshot below so your landlord can approve it in Transaction History.</p>
+          </div>
+
+          <form id="tenant-payment-form" onsubmit="submitTenantPayment(event)" class="space-y-3.5">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label for="tp-month" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Billing Month *</label>
+                <input type="month" id="tp-month" name="billing_month" value="{{ selected_month }}" required class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold focus:border-emerald-500 outline-none" />
+              </div>
+              <div>
+                <label for="tp-amount" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Amount Paid (₹) *</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="1"
+                  id="tp-amount"
+                  name="amount_paid"
+                  required
+                  value="{{ current_rent.pending_amount if current_rent.pending_amount > 0 else current_rent.total_due }}"
+                  class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold tabular-nums focus:border-emerald-500 outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <label for="tp-utr" class="block text-xs font-bold uppercase tracking-wider text-slate-600">12-Digit UTR / Transaction ID *</label>
+                <span id="tp-utr-counter" class="text-[11px] font-mono text-slate-400">0/12 digits</span>
+              </div>
+              <input
+                type="text"
+                id="tp-utr"
+                name="utr_number"
+                required
+                maxlength="12"
+                pattern="\d{12}"
+                oninput="updateUtrCounter(this)"
+                placeholder="e.g. 435912345678"
+                class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-mono font-bold tracking-wider focus:border-emerald-500 outline-none"
+              />
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label for="tp-mode" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Payment Mode</label>
+                <select id="tp-mode" name="payment_mode" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold outline-none">
+                  <option value="UPI">UPI</option>
+                  <option value="Bank Transfer">Bank Transfer</option>
+                  <option value="Cash">Cash</option>
+                </select>
+              </div>
+              <div>
+                <label for="tp-date" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Payment Date</label>
+                <input type="date" id="tp-date" name="payment_date" value="{{ today_iso }}" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none" />
+              </div>
+            </div>
+
+            <div>
+              <label for="tp-screenshot" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Payment Screenshot (Optional &bull; PNG/JPG/WebP)</label>
+              <input
+                type="file"
+                id="tp-screenshot"
+                name="screenshot"
+                accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                onchange="previewPaymentScreenshot(this)"
+                class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-600 file:mr-3 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100"
+              />
+              <img id="tp-ss-preview" src="" alt="Screenshot Preview" class="hidden mt-2 max-h-36 rounded-xl border border-slate-200 object-contain bg-white" />
+            </div>
+
+            <button
+              type="submit"
+              id="tp-submit-btn"
+              class="w-full rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold py-2.5 px-4 shadow-sm transition"
+            >
+              Submit Payment Proof for Verification
+            </button>
+          </form>
+        </div>
       </div>
     </section>
 
@@ -436,68 +675,171 @@
       </div>
     </section>
 
-    <!-- Rent History & Payment Receipts -->
-    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div class="px-5 py-4 border-b border-slate-200">
-          <h2 class="text-base font-extrabold text-slate-900">Monthly Rent History</h2>
+    <!-- Payment History & Transaction Receipts -->
+    <section id="payment-history-section" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="p-5 sm:p-6 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h2 class="text-lg font-extrabold text-slate-900">Payment History</h2>
+          <p class="text-xs sm:text-sm text-slate-500">Your submitted rent transactions, 12-digit UTR numbers, screenshots, approval status, and printable receipts</p>
         </div>
-        <div class="overflow-x-auto">
-          <table class="min-w-full text-xs sm:text-sm divide-y divide-slate-100">
-            <thead class="bg-slate-50 text-xs font-bold uppercase text-slate-500">
-              <tr>
-                <th class="px-4 py-3 text-left">Month</th>
-                <th class="px-4 py-3 text-right">Base</th>
-                <th class="px-4 py-3 text-right">Electricity</th>
-                <th class="px-4 py-3 text-right">Total Due</th>
-                <th class="px-4 py-3 text-right">Paid</th>
-                <th class="px-4 py-3 text-center">Status</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-100 tabular-nums">
-              {% for r in all_rents %}
-              <tr class="{% if r.billing_month == selected_month %}bg-indigo-50/40{% endif %}">
-                <td class="px-4 py-3 font-semibold text-slate-900">{{ r.billing_month | month_label }}</td>
-                <td class="px-4 py-3 text-right">{{ r.base_rent | inr }}</td>
-                <td class="px-4 py-3 text-right text-amber-700">{{ r.electricity_amount | inr }}</td>
-                <td class="px-4 py-3 text-right font-bold">{{ r.total_due | inr }}</td>
-                <td class="px-4 py-3 text-right text-emerald-700 font-semibold">{{ r.amount_paid | inr }}</td>
-                <td class="px-4 py-3 text-center">
-                  {% if r.status == 'Paid' %}
-                  <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Paid (Clear)</span>
-                  {% else %}
-                  <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">Pending ({{ r.pending_amount | inr }})</span>
-                  {% endif %}
-                </td>
-              </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
+        <button
+          type="button"
+          onclick="openTenantPaymentModal()"
+          class="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 text-xs sm:text-sm font-bold shadow-sm transition shrink-0"
+        >
+          + Submit Payment (UTR)
+        </button>
       </div>
 
-      <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div class="px-5 py-4 border-b border-slate-200">
-          <h2 class="text-base font-extrabold text-slate-900">Recent Payment Receipts</h2>
-        </div>
-        <div class="p-4 space-y-2.5 max-h-72 overflow-y-auto">
-          {% if payments %}
-            {% for p in payments %}
-            <div class="rounded-xl border border-slate-100 bg-slate-50/60 px-3.5 py-2.5 flex items-center justify-between text-xs">
-              <div>
-                <div class="font-bold text-slate-900 tabular-nums">{{ p.amount | inr }} <span class="ml-1 px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600 font-semibold">{{ p.payment_mode }}</span></div>
-                <div class="text-slate-500 mt-0.5">{{ p.billing_month | month_label }}{% if p.note %} &bull; {{ p.note }}{% endif %}</div>
-              </div>
-              <span class="text-slate-500 font-medium">{{ p.payment_date.strftime('%d %b %Y') }}</span>
-            </div>
+      {% if transactions %}
+      <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-slate-200 text-xs sm:text-sm">
+          <thead class="bg-slate-50 text-xs font-bold uppercase tracking-wider text-slate-500">
+            <tr>
+              <th class="px-5 py-3.5 text-left">Transaction ID &amp; Date</th>
+              <th class="px-4 py-3.5 text-left">Month</th>
+              <th class="px-4 py-3.5 text-left">Breakdown (Base + Elec)</th>
+              <th class="px-4 py-3.5 text-right">Amount Paid</th>
+              <th class="px-4 py-3.5 text-left">UTR &amp; Screenshot</th>
+              <th class="px-4 py-3.5 text-center">Approval Status</th>
+              <th class="px-5 py-3.5 text-right">Receipt</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 bg-white">
+            {% for txn in transactions %}
+            <tr class="hover:bg-slate-50/70 transition">
+              <td class="px-5 py-4 align-top">
+                <div class="font-mono text-xs font-bold text-slate-900">{{ txn.transaction_id }}</div>
+                <div class="text-xs text-slate-500 mt-0.5">{{ txn.payment_date.strftime('%d %b %Y') }} &bull; {{ txn.payment_timestamp.strftime('%I:%M %p') }}</div>
+                <div class="text-[11px] text-slate-400">{{ txn.payment_mode }}</div>
+              </td>
+              <td class="px-4 py-4 align-top font-semibold text-slate-800 whitespace-nowrap">
+                {{ txn.billing_month | month_label }}
+              </td>
+              <td class="px-4 py-4 align-top text-xs tabular-nums">
+                <div>Base: <strong class="text-slate-900">{{ txn.base_rent_amount | inr }}</strong></div>
+                <div>Elec: <strong class="text-amber-700">{{ txn.electricity_bill_amount | inr }}</strong></div>
+              </td>
+              <td class="px-4 py-4 align-top text-right font-extrabold text-slate-900 whitespace-nowrap tabular-nums">
+                {{ txn.amount_paid | inr }}
+              </td>
+              <td class="px-4 py-4 align-top">
+                {% if txn.utr_number %}
+                <span class="inline-flex px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-mono text-xs font-bold border border-slate-200">
+                  {{ txn.utr_number }}
+                </span>
+                {% else %}
+                <span class="text-xs text-slate-400">&mdash;</span>
+                {% endif %}
+                {% if txn.screenshot_path %}
+                <div class="mt-1">
+                  <button
+                    type="button"
+                    onclick="openTenantScreenshot('/{{ txn.screenshot_path }}', '{{ txn.transaction_id }}')"
+                    class="text-xs font-bold text-indigo-600 hover:text-indigo-800"
+                  >
+                    View Screenshot
+                  </button>
+                </div>
+                {% endif %}
+                {% if txn.review_note %}
+                <div class="text-[11px] text-slate-500 mt-1">{{ txn.review_note }}</div>
+                {% endif %}
+              </td>
+              <td class="px-4 py-4 align-top text-center whitespace-nowrap">
+                {% if txn.status == 'Approved/Paid' %}
+                <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                  Approved/Paid
+                </span>
+                {% elif txn.status == 'Pending Verification' %}
+                <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                  <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                  Pending Verification
+                </span>
+                {% else %}
+                <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                  <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+                  Rejected
+                </span>
+                {% endif %}
+              </td>
+              <td class="px-5 py-4 align-top text-right whitespace-nowrap">
+                {% if txn.status == 'Approved/Paid' %}
+                <a
+                  href="/receipts/{{ txn.transaction_id }}"
+                  class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition"
+                >
+                  View/Print Receipt
+                </a>
+                {% else %}
+                <span class="text-[11px] text-slate-400">Available after approval</span>
+                {% endif %}
+              </td>
+            </tr>
             {% endfor %}
-          {% else %}
-          <p class="text-xs text-slate-400 py-6 text-center">No payments recorded yet.</p>
-          {% endif %}
-        </div>
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="py-10 px-6 text-center text-sm text-slate-500">
+        No rent payment transactions recorded yet. Use <strong>Submit Payment (UTR)</strong> after making a UPI or bank transfer.
+      </div>
+      {% endif %}
+    </section>
+
+    <!-- Monthly Rent Statement Ledger -->
+    <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200">
+        <h2 class="text-base font-extrabold text-slate-900">Monthly Rent Summary</h2>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="min-w-full text-xs sm:text-sm divide-y divide-slate-100">
+          <thead class="bg-slate-50 text-xs font-bold uppercase text-slate-500">
+            <tr>
+              <th class="px-4 py-3 text-left">Month</th>
+              <th class="px-4 py-3 text-right">Base</th>
+              <th class="px-4 py-3 text-right">Electricity</th>
+              <th class="px-4 py-3 text-right">Total Due</th>
+              <th class="px-4 py-3 text-right">Paid</th>
+              <th class="px-4 py-3 text-center">Status</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 tabular-nums">
+            {% for r in all_rents %}
+            <tr class="{% if r.billing_month == selected_month %}bg-indigo-50/40{% endif %}">
+              <td class="px-4 py-3 font-semibold text-slate-900">{{ r.billing_month | month_label }}</td>
+              <td class="px-4 py-3 text-right">{{ r.base_rent | inr }}</td>
+              <td class="px-4 py-3 text-right text-amber-700">{{ r.electricity_amount | inr }}</td>
+              <td class="px-4 py-3 text-right font-bold">{{ r.total_due | inr }}</td>
+              <td class="px-4 py-3 text-right text-emerald-700 font-semibold">{{ r.amount_paid | inr }}</td>
+              <td class="px-4 py-3 text-center">
+                {% if r.status == 'Paid' %}
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Paid (Clear)</span>
+                {% else %}
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">Pending ({{ r.pending_amount | inr }})</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
       </div>
     </section>
   </main>
+</div>
+
+<!-- Screenshot Lightbox Modal -->
+<div id="tenant-ss-modal" class="hidden fixed inset-0 z-50 modal-backdrop bg-slate-900/75 flex items-center justify-center p-4">
+  <div class="modal-panel bg-white rounded-2xl shadow-2xl max-w-xl w-full overflow-hidden">
+    <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+      <h3 class="text-sm font-extrabold text-slate-900" id="tss-modal-title">Payment Screenshot</h3>
+      <button type="button" onclick="document.getElementById('tenant-ss-modal').classList.add('hidden')" class="text-slate-400 hover:text-slate-700 text-2xl leading-none">&times;</button>
+    </div>
+    <div class="p-4 bg-slate-950 flex justify-center">
+      <img id="tss-modal-img" src="" alt="Payment Screenshot" class="max-h-[70vh] rounded-lg object-contain" />
+    </div>
+  </div>
 </div>
 {% endblock %}
 
@@ -577,6 +919,103 @@
       showToast(err.message, "error");
       btn.disabled = false;
       btn.textContent = "Submit Complaint";
+    }
+  }
+
+  // ---------- Tenant Payment Submission, UPI Copy & Screenshot Preview ----------
+  let ssObjectUrl = null;
+
+  function openTenantPaymentModal() {
+    const target = document.getElementById("pay-via-upi-section");
+    if (target) {
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+      setTimeout(() => {
+        const utr = document.getElementById("tp-utr");
+        if (utr) utr.focus();
+      }, 300);
+    }
+  }
+
+  async function copyUpiId() {
+    const upiEl = document.getElementById("landlord-upi-id-text");
+    const upiText = upiEl ? upiEl.textContent.trim() : "";
+    if (!upiText) return;
+    try {
+      await navigator.clipboard.writeText(upiText);
+      showToast(`Copied UPI ID: ${upiText}`, "success");
+    } catch (_) {
+      const temp = document.createElement("textarea");
+      temp.value = upiText;
+      document.body.appendChild(temp);
+      temp.select();
+      document.execCommand("copy");
+      temp.remove();
+      showToast(`Copied UPI ID: ${upiText}`, "success");
+    }
+  }
+
+  function updateUtrCounter(input) {
+    input.value = input.value.replace(/\D/g, "").slice(0, 12);
+    const counter = document.getElementById("tp-utr-counter");
+    counter.textContent = `${input.value.length}/12 digits`;
+    counter.className = `text-[11px] font-mono ${input.value.length === 12 ? "text-emerald-600 font-bold" : "text-slate-400"}`;
+  }
+
+  function previewPaymentScreenshot(input) {
+    const file = input.files && input.files[0];
+    const preview = document.getElementById("tp-ss-preview");
+    if (!file) {
+      if (ssObjectUrl) URL.revokeObjectURL(ssObjectUrl);
+      preview.classList.add("hidden");
+      preview.removeAttribute("src");
+      return;
+    }
+    if (ssObjectUrl) URL.revokeObjectURL(ssObjectUrl);
+    ssObjectUrl = URL.createObjectURL(file);
+    preview.src = ssObjectUrl;
+    preview.classList.remove("hidden");
+  }
+
+  function openTenantScreenshot(url, txnCode) {
+    document.getElementById("tss-modal-title").textContent = `Payment Screenshot — ${txnCode}`;
+    document.getElementById("tss-modal-img").src = url;
+    document.getElementById("tenant-ss-modal").classList.remove("hidden");
+  }
+
+  async function submitTenantPayment(event) {
+    event.preventDefault();
+    const utr = document.getElementById("tp-utr").value.trim();
+    if (!/^\d{12}$/.test(utr)) {
+      showToast("UTR / Reference Number must be exactly 12 digits.", "error");
+      return;
+    }
+    const btn = document.getElementById("tp-submit-btn");
+    const form = document.getElementById("tenant-payment-form");
+    const formData = new FormData(form);
+
+    btn.disabled = true;
+    btn.textContent = "Submitting...";
+
+    try {
+      const res = await fetch("/api/tenant/payments", {
+        method: "POST",
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        if (res.status === 401) {
+          window.location.href = "/login?role=tenant";
+          return;
+        }
+        throw new Error(data.detail || "Failed to submit payment proof");
+      }
+      saveFlashToast(data.message, "success");
+      window.location.href = "/tenant#payment-history-section";
+      window.location.reload();
+    } catch (err) {
+      showToast(err.message, "error");
+      btn.disabled = false;
+      btn.textContent = "Submit for Verification";
     }
   }
 </script>

@@ -1,0 +1,182 @@
+{% extends "base.html" %}
+
+{% block title %}Payment Receipt {{ txn.transaction_id }} — RentFlow India{% endblock %}
+
+{% block head %}
+<style>
+  @media print {
+    .no-print {
+      display: none !important;
+    }
+    body {
+      background: #ffffff !important;
+    }
+    .receipt-sheet {
+      box-shadow: none !important;
+      border: 1px solid #cbd5e1 !important;
+      margin: 0 !important;
+      max-width: 100% !important;
+    }
+  }
+</style>
+{% endblock %}
+
+{% block body %}
+<div class="min-h-screen bg-slate-100 py-8 px-4 sm:px-6">
+  <!-- Action Bar (Hidden in Print) -->
+  <div class="no-print max-w-2xl mx-auto mb-5 flex flex-wrap items-center justify-between gap-3">
+    <a
+      href="{{ back_url }}"
+      class="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm transition"
+    >
+      &larr; Back to History
+    </a>
+    <div class="flex items-center gap-2">
+      <button
+        type="button"
+        onclick="downloadReceiptHtml()"
+        class="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-4 py-2 text-sm font-bold transition"
+      >
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+        </svg>
+        Download Slip
+      </button>
+      <button
+        type="button"
+        onclick="window.print()"
+        class="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 text-sm font-bold shadow-sm transition"
+      >
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+        </svg>
+        Print / Save PDF
+      </button>
+    </div>
+  </div>
+
+  <!-- Printable Receipt Card -->
+  <div id="receipt-card" class="receipt-sheet max-w-2xl mx-auto bg-white rounded-2xl border border-slate-200 shadow-lg overflow-hidden">
+    <!-- Top Banner -->
+    <div class="bg-slate-900 text-white px-6 sm:px-8 py-6 flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <div class="text-xs font-bold uppercase tracking-widest text-indigo-300">Official Payment Receipt</div>
+        <h1 class="text-2xl font-extrabold tracking-tight mt-0.5">RentFlow India</h1>
+        <p class="text-xs text-slate-300 mt-1">Issued by Landlord: {{ landlord_name }}</p>
+      </div>
+      <div class="text-left sm:text-right">
+        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+          {{ txn.status }}
+        </span>
+        <div class="font-mono text-xs text-slate-300 mt-2">{{ txn.transaction_id }}</div>
+      </div>
+    </div>
+
+    <div class="p-6 sm:p-8 space-y-6">
+      <!-- Tenant & Payment Metadata -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-6 pb-6 border-b border-slate-200 text-sm">
+        <div class="space-y-1.5">
+          <div class="text-xs font-bold uppercase tracking-wider text-slate-400">Received From</div>
+          <div class="text-base font-extrabold text-slate-900">{{ tenant.full_name }}</div>
+          <div class="text-slate-600 font-semibold">{{ tenant.room_number }}</div>
+          <div class="text-slate-500 text-xs">{{ tenant.phone }}</div>
+        </div>
+
+        <div class="space-y-1.5 sm:text-right">
+          <div class="text-xs font-bold uppercase tracking-wider text-slate-400">Payment Details</div>
+          <div class="text-slate-700"><span class="text-slate-500">Billing Month:</span> <strong class="text-slate-900">{{ txn.billing_month | month_label }}</strong></div>
+          <div class="text-slate-700"><span class="text-slate-500">Payment Date:</span> <strong class="text-slate-900">{{ txn.payment_date.strftime('%d %b %Y') }}</strong></div>
+          <div class="text-slate-700"><span class="text-slate-500">Timestamp:</span> <span class="text-slate-800">{{ txn.payment_timestamp.strftime('%d %b %Y, %I:%M %p') }}</span></div>
+          <div class="text-slate-700"><span class="text-slate-500">Mode:</span> <strong class="text-slate-900">{{ txn.payment_mode }}</strong></div>
+          {% if txn.utr_number %}
+          <div class="text-slate-700"><span class="text-slate-500">UTR / Ref No:</span> <strong class="font-mono text-indigo-700">{{ txn.utr_number }}</strong></div>
+          {% endif %}
+        </div>
+      </div>
+
+      <!-- Itemized Breakdown -->
+      <div class="overflow-hidden rounded-xl border border-slate-200">
+        <table class="min-w-full text-sm divide-y divide-slate-200">
+          <thead class="bg-slate-50 text-xs font-bold uppercase tracking-wider text-slate-500">
+            <tr>
+              <th class="px-4 py-3 text-left">Description</th>
+              <th class="px-4 py-3 text-right">Amount (₹)</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 tabular-nums">
+            <tr>
+              <td class="px-4 py-3 text-slate-700 font-medium">
+                Monthly Base Rent ({{ txn.billing_month | month_label }})
+              </td>
+              <td class="px-4 py-3 text-right font-semibold text-slate-900">{{ txn.base_rent_amount | inr }}</td>
+            </tr>
+            <tr>
+              <td class="px-4 py-3 text-slate-700 font-medium">
+                Electricity Charges
+                {% if elec_bill %}
+                <span class="block text-xs text-slate-400">
+                  Meter {{ '%g' | format(elec_bill.previous_reading) }} &rarr; {{ '%g' | format(elec_bill.current_reading) }} ({{ '%g' | format(elec_bill.units_used) }} units &times; {{ elec_bill.rate_per_unit | inr }}/unit)
+                </span>
+                {% endif %}
+              </td>
+              <td class="px-4 py-3 text-right font-semibold text-slate-900">{{ txn.electricity_bill_amount | inr }}</td>
+            </tr>
+            <tr class="bg-slate-50/70">
+              <td class="px-4 py-3 font-bold text-slate-800">Total Monthly Billed (Rent + Electricity)</td>
+              <td class="px-4 py-3 text-right font-bold text-slate-900">{{ total_billed | inr }}</td>
+            </tr>
+          </tbody>
+          <tfoot>
+            <tr class="bg-emerald-50 border-t-2 border-emerald-200">
+              <td class="px-4 py-4 font-extrabold text-emerald-900 text-base">
+                Amount Paid in This Transaction
+              </td>
+              <td class="px-4 py-4 text-right font-extrabold text-emerald-700 text-xl tabular-nums">
+                {{ txn.amount_paid | inr }}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      {% if txn.review_note %}
+      <div class="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 text-xs text-slate-600">
+        <strong class="text-slate-800">Remarks:</strong> {{ txn.review_note }}
+      </div>
+      {% endif %}
+
+      <div class="pt-4 border-t border-dashed border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+        <span>This is a computer-generated payment slip from RentFlow India.</span>
+        <span>Txn ID: {{ txn.transaction_id }}</span>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function downloadReceiptHtml() {
+    const card = document.getElementById("receipt-card").outerHTML;
+    const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Receipt {{ txn.transaction_id }}</title>
+  <script src="https://cdn.tailwindcss.com"><\/script>
+</head>
+<body class="bg-slate-100 p-6 font-sans">${card}</body>
+</html>`;
+    const blob = new Blob([html], { type: "text/html" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "Receipt_{{ txn.transaction_id }}.html";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+</script>
+{% endblock %}

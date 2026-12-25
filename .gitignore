@@ -5,3 +5,7 @@ __pycache__/
 .session_secret
 uploads/videos/*
 !uploads/videos/.gitkeep
+uploads/screenshots/*
+!uploads/screenshots/.gitkeep
+uploads/qr/*
+!uploads/qr/.gitkeep
