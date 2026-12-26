@@ -1,5 +1,5 @@
 /**
- * RentFlow India — Shared Frontend Utilities
+ * TenDentRent — Shared Frontend Utilities
  */
 
 /**
@@ -103,15 +103,15 @@ async function apiRequest(url, options = {}) {
  */
 function saveFlashToast(message, type = "success") {
   try {
-    sessionStorage.setItem("rentflow_toast", JSON.stringify({ message, type }));
+    sessionStorage.setItem("tendentrent_toast", JSON.stringify({ message, type }));
   } catch (_) {}
 }
 
 document.addEventListener("DOMContentLoaded", () => {
   try {
-    const raw = sessionStorage.getItem("rentflow_toast");
+    const raw = sessionStorage.getItem("tendentrent_toast");
     if (raw) {
-      sessionStorage.removeItem("rentflow_toast");
+      sessionStorage.removeItem("tendentrent_toast");
       const parsed = JSON.parse(raw);
       if (parsed && parsed.message) {
         showToast(parsed.message, parsed.type || "success");

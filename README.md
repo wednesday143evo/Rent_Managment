@@ -1,4 +1,4 @@
-# RentFlow India — Rent Management Dashboard
+# TenDentRent — Rent Management Dashboard
 
 A responsive, modern Rent Management Dashboard built with **FastAPI**, **SQLite (SQLAlchemy)**, **Jinja2**, **Tailwind CSS**, and **JavaScript** featuring Landlord (Admin) and Tenant (Renter) roles, Indian Rupee (`₹`) formatting, manual electricity meter billing, and maintenance issue reporting with video uploads.
 

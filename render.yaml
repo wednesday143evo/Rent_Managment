@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: rentflow-india
+    name: tendentrent
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt

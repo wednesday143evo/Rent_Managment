@@ -813,11 +813,11 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="RentFlow India — Rent Management Dashboard", lifespan=lifespan)
+app = FastAPI(title="TenDentRent — Rent Management Dashboard", lifespan=lifespan)
 app.add_middleware(
     SessionMiddleware,
     secret_key=get_session_secret(),
-    session_cookie="rentflow_session",
+    session_cookie="tendentrent_session",
     max_age=60 * 60 * 24 * 7,
     same_site="lax",
     https_only=False,

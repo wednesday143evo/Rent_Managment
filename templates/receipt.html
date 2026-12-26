@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Payment Receipt {{ txn.transaction_id }} — RentFlow India{% endblock %}
+{% block title %}Payment Receipt {{ txn.transaction_id }} — TenDentRent{% endblock %}
 
 {% block head %}
 <style>
@@ -61,7 +61,7 @@
     <div class="bg-slate-900 text-white px-6 sm:px-8 py-6 flex flex-wrap items-center justify-between gap-4">
       <div>
         <div class="text-xs font-bold uppercase tracking-widest text-indigo-300">Official Payment Receipt</div>
-        <h1 class="text-2xl font-extrabold tracking-tight mt-0.5">RentFlow India</h1>
+        <h1 class="text-2xl font-extrabold tracking-tight mt-0.5">TenDentRent</h1>
         <p class="text-xs text-slate-300 mt-1">Issued by Landlord: {{ landlord_name }}</p>
       </div>
       <div class="text-left sm:text-right">
@@ -147,7 +147,7 @@
       {% endif %}
 
       <div class="pt-4 border-t border-dashed border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-        <span>This is a computer-generated payment slip from RentFlow India.</span>
+        <span>This is a computer-generated payment slip from TenDentRent.</span>
         <span>Txn ID: {{ txn.transaction_id }}</span>
       </div>
     </div>

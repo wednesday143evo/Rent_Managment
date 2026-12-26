@@ -1,4 +1,4 @@
-"""End-to-end integration tests for RentFlow India Rent Management Dashboard."""
+"""End-to-end integration tests for TenDentRent Rent Management Dashboard."""
 
 from pathlib import Path
 import sys
